@@ -43,6 +43,36 @@ const userSchema = new mongoose.Schema({
     type: Date,
     default: null
   },
+  emailVerificationCodeDigest: {
+    type: String,
+    default: null
+  },
+  emailVerificationAttempts: {
+    type: Number,
+    default: 0
+  },
+  emailVerificationLastSentAt: {
+    type: Date,
+    default: null
+  },
+  emailChangeAttempts: {
+    type: Number,
+    default: 0
+  },
+  emailChangeAttemptWindowStartedAt: {
+    type: Date,
+    default: null
+  },
+
+  // Single-use OAuth authorization exchange
+  oauthExchangeCodeDigest: {
+    type: String,
+    default: null
+  },
+  oauthExchangeCodeExpiresAt: {
+    type: Date,
+    default: null
+  },
 
   // PASSWORD RESET
   resetPasswordToken: {
@@ -276,6 +306,7 @@ userSchema.index({ role: 1 });
 userSchema.index({ department: 1 });
 userSchema.index({ yearOfStudy: 1 });
 userSchema.index({ emailVerificationToken: 1 });
+userSchema.index({ oauthExchangeCodeDigest: 1 });
 userSchema.index({ resetPasswordToken: 1 });
 
 // PRE-SAVE HOOK: Hash password before saving
@@ -300,6 +331,30 @@ userSchema.methods.generateEmailVerificationToken = function() {
   this.emailVerificationToken = token;
   this.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
   return token;
+};
+
+userSchema.methods.generateEmailVerificationCode = function(now = new Date()) {
+  const {
+    generateEmailVerificationCode,
+    createEmailVerificationCodeDigest,
+    EMAIL_VERIFICATION_CODE_TTL_MS
+  } = require("../utils/authCode");
+  const code = generateEmailVerificationCode();
+  this.emailVerificationCodeDigest = createEmailVerificationCodeDigest(this.email, code);
+  this.emailVerificationToken = null;
+  this.emailVerificationExpires = new Date(now.getTime() + EMAIL_VERIFICATION_CODE_TTL_MS);
+  this.emailVerificationAttempts = 0;
+  this.emailVerificationLastSentAt = now;
+  return code;
+};
+
+userSchema.methods.generateOAuthExchangeCode = function(now = new Date()) {
+  const { createOAuthExchangeCode, createOAuthExchangeCodeDigest, OAUTH_EXCHANGE_CODE_TTL_MS } =
+    require("../utils/authCode");
+  const code = createOAuthExchangeCode();
+  this.oauthExchangeCodeDigest = createOAuthExchangeCodeDigest(code);
+  this.oauthExchangeCodeExpiresAt = new Date(now.getTime() + OAUTH_EXCHANGE_CODE_TTL_MS);
+  return code;
 };
 
 // METHOD: Generate password reset token

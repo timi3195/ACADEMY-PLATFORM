@@ -34,3 +34,11 @@ describe('admin route access', () => {
     expect(routes.some((route) => route.props.path?.startsWith('/lecturer'))).toBe(false)
   })
 })
+
+describe('authentication callback route', () => {
+  it('registers the frontend callback path used by the backend OAuth redirect', () => {
+    const callback = getRoutes().find((route) => route.props.path === '/auth/callback')
+    expect(callback).toBeDefined()
+    expect(callback.props.element.type.name).toBe('OAuthCallback')
+  })
+})

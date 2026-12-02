@@ -1,0 +1,328 @@
+.verification-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 32px 18px;
+  background:
+    radial-gradient(circle at 15% 10%, rgba(147, 197, 253, 0.3), transparent 34%),
+    linear-gradient(135deg, #f3f6fc 0%, #e8eef8 100%);
+}
+
+.verification-card {
+  width: min(100%, 480px);
+  padding: clamp(24px, 6vw, 42px);
+  border: 1px solid #e2e8f0;
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 24px 70px rgba(15, 35, 75, 0.12);
+  color: #17233c;
+}
+
+.verification-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #173b72;
+  font-size: 15px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+.verification-brand__mark {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 11px;
+  background: #173b72;
+  color: white;
+  font-size: 18px;
+}
+
+.verification-heading {
+  margin: 30px 0 24px;
+  text-align: center;
+}
+
+.verification-icon {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 16px;
+  place-items: center;
+  border-radius: 18px;
+  background: #eff5ff;
+  color: #173b72;
+  font-size: 25px;
+}
+
+.verification-eyebrow {
+  margin: 0 0 8px;
+  color: #48658f;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.verification-heading h1 {
+  margin: 0;
+  color: #14213a;
+  font-size: clamp(24px, 5vw, 30px);
+  letter-spacing: -0.04em;
+  line-height: 1.2;
+}
+
+.verification-intro {
+  margin: 12px 0 0;
+  color: #59677d;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.verification-address {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 20px;
+  padding: 14px 16px;
+  border: 1px solid #e5ebf4;
+  border-radius: 12px;
+  background: #f8fafd;
+  text-align: center;
+}
+
+.verification-address span,
+.verification-help {
+  color: #617087;
+  font-size: 12px;
+}
+
+.verification-address strong {
+  overflow-wrap: anywhere;
+  color: #173b72;
+  font-size: 14px;
+}
+
+.verification-address a,
+.verification-address button,
+.verification-footer a {
+  color: #1d4ed8;
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.verification-address button {
+  justify-self: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.verification-address button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.verification-field {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.verification-field label {
+  color: #27364f;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.verification-field input {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: white;
+  color: #17233c;
+  font-size: 16px;
+  outline: none;
+}
+
+.verification-field input:focus {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+
+#verification-code {
+  min-height: 62px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 25px;
+  font-weight: 700;
+  letter-spacing: 0.45em;
+  text-align: center;
+}
+
+#verification-code::placeholder {
+  color: #a7b3c4;
+  opacity: 1;
+}
+
+.verification-help {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.verification-countdown {
+  margin: 4px 0 18px;
+  color: #425b81;
+  font-size: 13px;
+  font-weight: 650;
+  text-align: center;
+}
+
+.verification-countdown.is-expired {
+  color: #b42318;
+}
+
+.verification-submit {
+  display: flex;
+  width: 100%;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 10px;
+  background: #173b72;
+  color: #fff;
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: background 140ms ease, transform 140ms ease;
+}
+
+.verification-submit:hover:not(:disabled) {
+  background: #102e5c;
+  transform: translateY(-1px);
+}
+
+.verification-submit:focus-visible,
+.verification-resend button:focus-visible,
+.verification-cancel:focus-visible,
+.verification-address button:focus-visible,
+.verification-footer a:focus-visible,
+.verification-address a:focus-visible {
+  outline: 3px solid rgba(37, 99, 235, 0.35);
+  outline-offset: 3px;
+}
+
+.verification-submit:disabled,
+.verification-resend button:disabled,
+.verification-cancel:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.verification-email-change {
+  margin-bottom: 20px;
+}
+
+.verification-cancel {
+  display: block;
+  margin: 10px auto 0;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: #42516a;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.verification-resend {
+  margin-top: 22px;
+  text-align: center;
+}
+
+.verification-resend p,
+.verification-security,
+.verification-success p {
+  margin: 0 0 10px;
+  color: #59677d;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.verification-resend button {
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: #1d4ed8;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.verification-security {
+  margin: 18px 0 0;
+  color: #6b7789;
+  font-size: 12px;
+  text-align: center;
+}
+
+.verification-notice,
+.verification-error {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.verification-notice--success {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.verification-error {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #b42318;
+}
+
+.verification-success {
+  text-align: center;
+}
+
+.verification-success .verification-submit {
+  margin-top: 18px;
+}
+
+.verification-footer {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid #edf0f5;
+  text-align: center;
+}
+
+@media (max-width: 420px) {
+  .verification-page {
+    padding: 16px 12px;
+  }
+
+  .verification-card {
+    border-radius: 18px;
+  }
+
+  #verification-code {
+    font-size: 22px;
+    letter-spacing: 0.35em;
+  }
+}

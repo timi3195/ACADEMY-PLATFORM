@@ -69,28 +69,43 @@ export function AuthProvider({ children }) {
   /**
    * Handle OAuth callback (called after Google redirects)
    */
-  const handleOAuthCallback = async (accessToken, userId) => {
-    if (accessToken && userId) {
-      setAccessToken(accessToken)
-      // Fetch user details
-      try {
-        const res = await apiGet('/api/auth/me')
-        if (res && res.user) {
-          setUser(res.user)
-          emitAuthUpdated(res.user)
-          return res.user
-        }
-      } catch (err) {
-        console.error('Failed to fetch user after OAuth:', err)
-      }
+  const handleOAuthCallback = async (exchangeCode) => {
+    if (!exchangeCode) throw new Error('Google sign-in code is missing.')
+
+    const exchange = await apiPost('/api/auth/oauth/exchange', { code: exchangeCode })
+    if (!exchange?.accessToken) {
+      throw new Error(exchange?.message || 'Google sign-in could not be completed.')
     }
-    throw new Error('OAuth callback failed')
+
+    setAccessToken(exchange.accessToken)
+    try {
+      const res = await apiGet('/api/auth/me')
+      if (res?.user) {
+        setUser(res.user)
+        emitAuthUpdated(res.user)
+        return res.user
+      }
+    } catch (err) {
+      setAccessToken(null)
+      throw err
+    }
+
+    setAccessToken(null)
+    throw new Error('Google sign-in could not be completed.')
   }
 
   /**
-   * Verify email with token
+   * Verify email with a six-digit code.
    */
-  const verifyEmail = async (token) => {
+  const verifyEmail = async (email, code) => {
+    const res = await apiPost('/api/auth/verify-email-code', { email, code })
+    return res
+  }
+
+  /**
+   * Verify an outstanding legacy email link.
+   */
+  const verifyLegacyEmail = async (token) => {
     const res = await apiPost('/api/auth/verify-email', { token })
     return res
   }
@@ -100,6 +115,15 @@ export function AuthProvider({ children }) {
    */
   const resendVerificationEmail = async (email) => {
     const res = await apiPost('/api/auth/send-verification-email', { email })
+    return res
+  }
+
+  const changeUnverifiedEmail = async (email, password, newEmail) => {
+    const res = await apiPost('/api/auth/change-unverified-email', {
+      email,
+      password,
+      newEmail
+    })
     return res
   }
 
@@ -194,7 +218,9 @@ export function AuthProvider({ children }) {
       logoutAll,
       handleOAuthCallback,
       verifyEmail,
+      verifyLegacyEmail,
       resendVerificationEmail,
+      changeUnverifiedEmail,
       forgotPassword,
       resetPassword,
       changePassword,

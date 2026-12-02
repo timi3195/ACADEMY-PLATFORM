@@ -1,4 +1,14 @@
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5000'
+export const normalizeApiBase = (value) => {
+  if (typeof value !== 'string') return ''
+  return value.trim().replace(/\/+$/, '').replace(/\/api$/i, '')
+}
+
+export const resolveApiBase = (env = import.meta.env) =>
+  normalizeApiBase(env.VITE_API_BASE) ||
+  normalizeApiBase(env.VITE_API_URL) ||
+  (env.DEV ? 'http://localhost:5000' : '')
+
+const API_BASE = resolveApiBase()
 
 function sanitizeToken(token) {
   if (typeof token !== 'string') return null

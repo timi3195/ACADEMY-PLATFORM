@@ -15,7 +15,13 @@ const SENSITIVE_KEYS = new Set([
   'apikey',
   'accesstoken',
   'refreshtoken',
-  'session'
+  'session',
+  'code',
+  'state',
+  'verificationcode',
+  'authorizationcode',
+  'exchangecode',
+  'oauthexchangecode'
 ]);
 
 function isSensitiveKey(key) {

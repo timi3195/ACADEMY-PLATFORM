@@ -15,6 +15,8 @@ test('sanitizeAdminLecturer returns a JSON-safe object with expected admin field
     lecturerStatus: 'pending',
     lecturerApplication: { submittedAt: '2026-01-01T00:00:00.000Z', rejectionReason: 'Needs approval' },
     password: 'hashed-secret',
+    emailVerificationCodeDigest: 'verification-digest',
+    oauthExchangeCodeDigest: 'oauth-digest',
     paystackPayment: { secretKey: 'sk_test_123', businessName: 'Example' },
     refreshTokens: [{ token: 'token-123' }],
     googleId: 'google-123',
@@ -38,6 +40,8 @@ test('sanitizeAdminLecturer returns a JSON-safe object with expected admin field
   assert.equal(sanitized.paystackPayment, undefined);
   assert.equal(sanitized.refreshTokens, undefined);
   assert.equal(sanitized.googleId, undefined);
+  assert.equal(sanitized.emailVerificationCodeDigest, undefined);
+  assert.equal(sanitized.oauthExchangeCodeDigest, undefined);
 });
 
 test('getAdminLecturerList filters pending lecturers and returns only safe fields', async () => {

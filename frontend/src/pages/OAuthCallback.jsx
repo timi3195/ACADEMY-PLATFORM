@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import React, { useEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../utils/auth'
 
 export default function OAuthCallback() {
@@ -7,42 +7,35 @@ export default function OAuthCallback() {
   const [searchParams] = useSearchParams()
   const [error, setError] = useState('')
   const { handleOAuthCallback } = useAuth()
+  const started = useRef(false)
 
   useEffect(() => {
+    if (started.current) return
+    started.current = true
+
     const processCallback = async () => {
+      const exchangeCode = searchParams.get('code')
+      const errorParam = searchParams.get('error')
+      window.history.replaceState({}, document.title, window.location.pathname)
+
       try {
-        const accessToken = searchParams.get('accessToken')
-        const userId = searchParams.get('userId')
-        const errorParam = searchParams.get('error')
-
         if (errorParam) {
-          throw new Error(decodeURIComponent(errorParam) || 'Authentication failed')
+          throw new Error('Google sign-in was cancelled or could not be completed.')
         }
 
-        if (!accessToken || !userId) {
-          throw new Error('Missing authentication tokens')
+        if (!exchangeCode) {
+          throw new Error('Google sign-in could not be completed. Please try again.')
         }
 
-        // Handle the OAuth callback
-        await handleOAuthCallback(accessToken, userId)
-
-        // Redirect to dashboard
-        setTimeout(() => {
-          navigate('/', { replace: true })
-        }, 1000)
+        await handleOAuthCallback(exchangeCode)
+        navigate('/', { replace: true })
       } catch (err) {
-        console.error('OAuth callback error:', err)
-        setError(err.message || 'Authentication failed')
-
-        // Redirect to login after 3 seconds
-        setTimeout(() => {
-          navigate('/login', { replace: true })
-        }, 3000)
+        setError(err.message || 'Google sign-in could not be completed. Please try again.')
       }
     }
 
     processCallback()
-  }, [searchParams, navigate, handleOAuthCallback])
+  }, [])
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center py-12 px-4">
@@ -53,7 +46,9 @@ export default function OAuthCallback() {
               <div className="text-6xl mb-4">❌</div>
               <h2 className="text-2xl font-bold text-gray-900 mb-2">Authentication Failed</h2>
               <p className="text-gray-600 mb-4">{error}</p>
-              <p className="text-sm text-gray-500">Redirecting to login...</p>
+              <Link to="/login" className="auth-button auth-button--primary">
+                Return to sign in
+              </Link>
             </>
           ) : (
             <>

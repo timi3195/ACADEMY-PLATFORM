@@ -6,19 +6,14 @@ const Course = require("../models/course");
 const Department = require("../models/Department");
 const protect = require("../config/middleware/authMiddleware");
 const adminOnly = require("../config/middleware/adminOnly");
+const { sanitizeUserForResponse } = require("../utils/userSerializer");
 
 const getAuthenticatedUserId = (req) => req?.user?.id || req?.user?._id || null;
 
 const sanitizeUserRecord = (userRecord) => {
-  if (!userRecord) return null;
-  const source = userRecord.toObject ? userRecord.toObject() : { ...userRecord };
+  const source = sanitizeUserForResponse(userRecord);
+  if (!source) return null;
 
-  delete source.password;
-  delete source.refreshTokens;
-  delete source.emailVerificationToken;
-  delete source.emailVerificationExpires;
-  delete source.resetPasswordToken;
-  delete source.resetPasswordExpires;
   delete source.plan;
   delete source.subscriptionType;
   delete source.subscriptionSemester;
@@ -66,7 +61,14 @@ const forbiddenUserFields = new Set([
   "paystackPayment",
   "emailVerified",
   "emailVerificationToken",
+  "emailVerificationCodeDigest",
+  "emailVerificationAttempts",
+  "emailVerificationLastSentAt",
   "emailVerificationExpires",
+  "emailChangeAttempts",
+  "emailChangeAttemptWindowStartedAt",
+  "oauthExchangeCodeDigest",
+  "oauthExchangeCodeExpiresAt",
   "resetPasswordToken",
   "resetPasswordExpires",
   "refreshTokens",
@@ -148,7 +150,7 @@ router.get("/:id", protect, async (req, res) => {
       return res.status(403).json({ success: false, message: "You are not allowed to view this user profile." });
     }
 
-    const user = await User.findById(id).select("-password -refreshTokens -emailVerificationToken -resetPasswordToken -emailVerificationExpires -resetPasswordExpires");
+    const user = await User.findById(id).select("-password -refreshTokens -emailVerificationToken -emailVerificationCodeDigest -emailVerificationAttempts -emailVerificationLastSentAt -emailVerificationExpires -oauthExchangeCodeDigest -oauthExchangeCodeExpiresAt -resetPasswordToken -resetPasswordExpires");
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found." });
     }
