@@ -11,6 +11,7 @@
  const Department = require("../models/Department");
  const School = require("../models/School");
  const Question = require("../models/Question");
+ const { sanitizeUserForResponse } = require("../utils/userSerializer");
 
  /**
   * MANAGE SCHOOLS (Admin only)
@@ -143,7 +144,7 @@ router.put("/users/:userId/role", protect, adminOnly, async (req, res) => {
 
     res.json({
       success: true,
-      user
+      user: sanitizeUserForResponse(user)
     });
   } catch (err) {
     res.status(500).json({
@@ -165,12 +166,12 @@ router.get("/users", protect, adminOnly, async (req, res) => {
     const users = await User.find(filter)
       .populate("department", "name code")
       .sort({ createdAt: -1 })
-      .select("-__v");
+      .select("-__v -password -refreshTokens -emailVerificationToken -emailVerificationCodeDigest -emailVerificationAttempts -emailVerificationLastSentAt -emailVerificationExpires -oauthExchangeCodeDigest -oauthExchangeCodeExpiresAt -resetPasswordToken -resetPasswordExpires");
 
     res.json({
       success: true,
       count: users.length,
-      users
+      users: users.map(sanitizeUserForResponse)
     });
   } catch (err) {
     res.status(500).json({
@@ -224,7 +225,7 @@ router.patch("/legacy-disabled/lecturers/:userId/approve", protect, adminOnly, a
     res.json({
       success: true,
       message: "Lecturer approved successfully",
-      user
+      user: sanitizeUserForResponse(user)
     });
   } catch (err) {
     res.status(500).json({
@@ -265,7 +266,7 @@ router.patch("/legacy-disabled/lecturers/:userId/reject", protect, adminOnly, as
     res.json({
       success: true,
       message: "Lecturer application rejected",
-      user
+      user: sanitizeUserForResponse(user)
     });
   } catch (err) {
     res.status(500).json({

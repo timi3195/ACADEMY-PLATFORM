@@ -57,7 +57,9 @@ test('request logger redacts sensitive query values in URL and query fields', as
     'query-reset-token-value',
     'query-api-key-value',
     'query-authorization-value',
-    'query-smtp-pass-value'
+    'query-smtp-pass-value',
+    'query-exchange-code-value',
+    'query-oauth-state-value'
   ];
   const originalLog = console.log;
   const lines = [];
@@ -74,6 +76,8 @@ test('request logger redacts sensitive query values in URL and query fields', as
         'X-API-Key': sensitiveValues[4],
         authorization: sensitiveValues[5],
         smtpPass: sensitiveValues[6],
+        code: sensitiveValues[7],
+        state: sensitiveValues[8],
         page: '2'
       });
 
@@ -86,6 +90,7 @@ test('request logger redacts sensitive query values in URL and query fields', as
     const requestEvent = JSON.parse(lines.find((line) => line.includes('"event":"request"')));
     assert.match(requestEvent.url, /secret=\*{8}/);
     assert.match(requestEvent.url, /password=\*{8}/);
+    assert.match(requestEvent.url, /state=\*{8}/);
     assert.match(requestEvent.url, /page=2/);
     assert.equal(requestEvent.query.secret, '********');
     assert.equal(requestEvent.query.password, '********');
@@ -94,6 +99,8 @@ test('request logger redacts sensitive query values in URL and query fields', as
     assert.equal(requestEvent.query['X-API-Key'], '********');
     assert.equal(requestEvent.query.authorization, '********');
     assert.equal(requestEvent.query.smtpPass, '********');
+    assert.equal(requestEvent.query.code, '********');
+    assert.equal(requestEvent.query.state, '********');
     assert.equal(requestEvent.query.page, '2');
   } finally {
     console.log = originalLog;

@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 const cookieParser = require("cookie-parser");
 const path = require("path");
 const { configureCors } = require("./config/cors");
+const configureTrustProxy = require("./config/trustProxy");
 require("dotenv").config({ path: path.resolve(__dirname, '.env') });
 const {
   classifyMongoConnectionError,
@@ -32,6 +33,7 @@ const searchRoutes = require("./routes/search");
 
 
 
+configureTrustProxy(app, process.env.TRUST_PROXY_HOPS);
 configureCors(app);
 app.use(cookieParser());
 app.use(passport.initialize());

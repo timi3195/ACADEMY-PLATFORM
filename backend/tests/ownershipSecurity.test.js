@@ -71,6 +71,35 @@ test('student cannot elevate role or plan through a profile update', async () =>
   }
 });
 
+test('admin profile update cannot modify email-change security metadata', async () => {
+  const originalFindById = User.findById;
+  const user = {
+    _id: USER_A,
+    id: USER_A,
+    name: 'Student',
+    email: 'student@example.test',
+    role: 'student',
+    emailChangeAttempts: 2,
+    emailChangeAttemptWindowStartedAt: new Date(),
+    async save() { return this; }
+  };
+  User.findById = async () => user;
+  try {
+    const response = await request(buildApp('/api/users', userRouter, USER_A, 'admin'))
+      .put(`/api/users/${USER_A}`)
+      .send({
+        emailChangeAttempts: 0,
+        emailChangeAttemptWindowStartedAt: null
+      });
+
+    assert.equal(response.status, 400);
+    assert.equal(user.emailChangeAttempts, 2);
+    assert.ok(user.emailChangeAttemptWindowStartedAt instanceof Date);
+  } finally {
+    User.findById = originalFindById;
+  }
+});
+
 test('student cannot read another user analytics dashboard', async () => {
   const originalFindById = User.findById;
   User.findById = () => {
