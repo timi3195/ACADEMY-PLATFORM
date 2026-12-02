@@ -19,11 +19,13 @@ import AIChatPage from './pages/AIChatPage'
 import AnalyticsDashboard from './pages/AnalyticsDashboard'
 import LecturerDashboard from './pages/LecturerDashboard'
 import LecturerQuestionExtractions from './pages/LecturerQuestionExtractions'
+import ManualQuestionEditor from './pages/ManualQuestionEditor'
 import CBTQuiz from './pages/CBTQuiz'
 import ExaminationHistory from './pages/ExaminationHistory'
 import LandingPage from './pages/LandingPage'
 import MainLayout from './layouts/MainLayout'
 import AuthLayout from './layouts/AuthLayout'
+import RouteScrollReset from './layouts/RouteScrollReset'
 
 export function getDashboardPathForUser(user) {
   const role = typeof user?.role === 'string' ? user.role.toLowerCase() : ''
@@ -75,6 +77,7 @@ function AdminOnly({ children }) {
 export default function App() {
   return (
     <AuthProvider>
+      <RouteScrollReset />
       <Routes>
         <Route path="/" element={<HomeRoute />} />
 
@@ -101,6 +104,8 @@ export default function App() {
         <Route path="/admin" element={<AdminOnly><AdminPanel /></AdminOnly>} />
         <Route path="/admin/content" element={<AdminOnly><LecturerDashboard /></AdminOnly>} />
         <Route path="/admin/question-extractions" element={<AdminOnly><LecturerQuestionExtractions /></AdminOnly>} />
+        <Route path="/admin/questions" element={<AdminOnly><ManualQuestionEditor /></AdminOnly>} />
+        <Route path="/admin/questions/:questionId/edit" element={<AdminOnly><ManualQuestionEditor /></AdminOnly>} />
 
         {/* Catch all */}
         <Route path="*" element={<Navigate to="/" replace />} />

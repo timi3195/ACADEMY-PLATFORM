@@ -3,7 +3,7 @@
 import React from 'react'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { MemoryRouter, Routes, useLocation } from 'react-router-dom'
 
 vi.mock('./components/PDFViewer', () => ({ default: () => null }))
 const mocks = vi.hoisted(() => ({ useAuth: vi.fn() }))
@@ -39,6 +39,12 @@ function renderApp(initialPath, user = null) {
   )
 }
 
+function getAppRoutes() {
+  const appChildren = React.Children.toArray(App().props.children)
+  const routesElement = appChildren.find((child) => child.type === Routes)
+  return React.Children.toArray(routesElement.props.children)
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
 })
@@ -49,9 +55,9 @@ afterEach(() => {
 
 describe('admin route access', () => {
   it('keeps the admin dashboard and existing content route behind AdminOnly', () => {
-    const routes = React.Children.toArray(App().props.children.props.children)
+    const routes = getAppRoutes()
 
-    for (const path of ['/admin', '/admin/content']) {
+    for (const path of ['/admin', '/admin/content', '/admin/questions', '/admin/questions/:questionId/edit']) {
       const route = routes.find((candidate) => candidate.props.path === path)
       expect(route).toBeDefined()
       expect(route.props.element.type.name).toBe('AdminOnly')
@@ -61,7 +67,7 @@ describe('admin route access', () => {
   })
 
   it('keeps the student dashboard protected at its explicit route', () => {
-    const routes = React.Children.toArray(App().props.children.props.children)
+    const routes = getAppRoutes()
     const dashboardRoute = routes.find((candidate) => candidate.props.path === '/dashboard')
 
     expect(dashboardRoute.props.element.type.name).toBe('Protected')
