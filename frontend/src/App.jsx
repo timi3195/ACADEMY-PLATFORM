@@ -36,7 +36,8 @@ export function getDashboardPathForUser(user) {
 
 function HomeRoute() {
   const { user, loading } = useAuth()
-  if (loading || !user) return <LandingPage />
+  if (loading) return <div className="flex items-center justify-center h-screen">Loading...</div>
+  if (!user) return <LandingPage />
   return <Navigate to={getDashboardPathForUser(user)} replace />
 }
 

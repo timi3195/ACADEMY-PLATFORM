@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { apiGet, apiPost } from '../utils/api';
 import BrandLogo from '../components/BrandLogo';
+import { useAuth } from '../utils/auth';
+import { buildGoogleAuthUrl } from '../utils/googleAuth';
 
 const initialForm = {
   name: '',
@@ -27,7 +29,7 @@ const Register = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const navigate = useNavigate();
-  const apiBase = import.meta.env.VITE_API_BASE || 'http://localhost:5000';
+  const { API_BASE } = useAuth();
 
   useEffect(() => {
     fetchDepartments();
@@ -98,9 +100,20 @@ const Register = () => {
         setSuccess(true);
         setSuccessMessage(response.message || 'Registration complete. Please verify your email.');
         setFormData(initialForm);
-        setTimeout(() => navigate('/verify-email', {
-          state: { email: formData.email, emailSent: response.emailSent }
-        }), 1500);
+        setTimeout(() => {
+          if (response.user?.emailVerified) {
+            navigate('/login');
+            return;
+          }
+          navigate('/verify-email', {
+            state: {
+              email: formData.email.trim(),
+              emailSent: response.emailSent,
+              verificationExpiresAt: response.verificationExpiresAt,
+              resendAfterSeconds: response.resendAfterSeconds
+            }
+          });
+        }, 1500);
       }
     } catch (error) {
       setErrors({ submit: getErrorMessage(error, 'Registration failed. Please try again.') });
@@ -110,7 +123,15 @@ const Register = () => {
   };
 
   const handleGoogleLogin = () => {
-    window.location.href = `${apiBase}/api/auth/google`;
+    const authUrl = buildGoogleAuthUrl(API_BASE);
+    if (!authUrl) {
+      setErrors((previous) => ({
+        ...previous,
+        submit: 'Google sign-in is unavailable because the API endpoint is not configured.'
+      }));
+      return;
+    }
+    window.location.assign(authUrl);
   };
 
   return (

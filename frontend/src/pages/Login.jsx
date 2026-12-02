@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useNavigate, Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../utils/auth'
 import BrandLogo from '../components/BrandLogo'
+import { buildGoogleAuthUrl } from '../utils/googleAuth'
 
 export default function Login() {
   const [email, setEmail] = useState('')
@@ -11,6 +12,13 @@ export default function Login() {
   const [error, setError] = useState('')
   const { login, isAuthenticated, API_BASE } = useAuth()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+
+  useEffect(() => {
+    if (searchParams.get('error') === 'auth_failed') {
+      setError('Google sign-in was cancelled or could not be completed. Please try again.')
+    }
+  }, [searchParams])
 
   // Redirect if already logged in
   useEffect(() => {
@@ -42,8 +50,12 @@ export default function Login() {
   }
 
   const handleGoogleLogin = () => {
-    // Redirect to backend Google OAuth endpoint
-    window.location.href = `${API_BASE}/api/auth/google`
+    const authUrl = buildGoogleAuthUrl(API_BASE)
+    if (!authUrl) {
+      setError('Google sign-in is unavailable because the API endpoint is not configured.')
+      return
+    }
+    window.location.assign(authUrl)
   }
 
   return (

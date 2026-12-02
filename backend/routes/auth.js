@@ -1,15 +1,52 @@
 const express = require("express");
 const passport = require("passport");
 const User = require("../models/User");
+const OAuthState = require("../models/OAuthState");
 const Department = require("../models/Department");
 const protect = require("../config/middleware/authMiddleware");
-const { generateTokenPair, generateAccessToken, verifyRefreshToken } = require("../utils/token");
+const {
+  generateTokenPair,
+  generateAccessToken,
+  generateRefreshToken,
+  verifyRefreshToken
+} = require("../utils/token");
 const { sendVerificationEmail, sendPasswordResetEmail } = require("../utils/email");
-const crypto = require("crypto");
 const { logger } = require("../utils/logger");
 const createRateLimiter = require("../utils/rateLimit");
+const { sanitizeUserForResponse } = require("../utils/userSerializer");
+const {
+  EMAIL_VERIFICATION_CODE_TTL_MS,
+  EMAIL_VERIFICATION_RESEND_COOLDOWN_MS,
+  EMAIL_VERIFICATION_MAX_ATTEMPTS,
+  EMAIL_CHANGE_PASSWORD_MAX_ATTEMPTS,
+  EMAIL_CHANGE_PASSWORD_WINDOW_MS,
+  OAUTH_STATE_TTL_MS,
+  generateEmailVerificationCode,
+  createEmailVerificationCodeDigest,
+  createOAuthExchangeCodeDigest,
+  generateOAuthState,
+  createOAuthStateDigest,
+  safelyCompareOAuthStates,
+  safelyCompareDigests,
+  normalizeEmail
+} = require("../utils/authCode");
 
 const router = express.Router();
+const RESEND_COOLDOWN_SECONDS = Math.ceil(EMAIL_VERIFICATION_RESEND_COOLDOWN_MS / 1000);
+const RESEND_MIN_RESPONSE_TIME_MS = 250;
+const OAUTH_STATE_COOKIE_NAME = "oauthState";
+const OAUTH_STATE_COOKIE_PATH = "/api/auth/google";
+const getSafeErrorCode = (error) =>
+  /^[A-Za-z0-9_-]{1,40}$/.test(String(error?.code || ""))
+    ? error.code
+    : "request_error";
+
+const logAuthFailure = (event, error, req) => {
+  logger.error(event, {
+    requestId: req?.id,
+    code: getSafeErrorCode(error)
+  });
+};
 
 // ==================== UTILITY FUNCTIONS ====================
 
@@ -33,6 +70,17 @@ const getAccessTokenCookieOptions = () => getCookieBaseOptions({
   maxAge: 15 * 60 * 1000
 });
 
+const getOAuthStateCookieOptions = () => ({
+  httpOnly: true,
+  path: OAUTH_STATE_COOKIE_PATH,
+  sameSite: "lax",
+  secure: process.env.NODE_ENV === "production"
+});
+
+const clearOAuthStateCookie = (res) => {
+  res.clearCookie(OAUTH_STATE_COOKIE_NAME, getOAuthStateCookieOptions());
+};
+
 /**
  * Set secure HTTP-only cookie for refresh token
  */
@@ -54,6 +102,80 @@ const clearAuthCookies = (res) => {
   res.clearCookie("refreshToken", { path: "/" });
   res.clearCookie("accessToken", { path: "/" });
 };
+
+const getFrontendUrl = () => {
+  const configuredUrl = process.env.FRONTEND_URL?.trim();
+  const isProduction = process.env.NODE_ENV === "production";
+  if (!configuredUrl) {
+    if (isProduction) {
+      throw new Error("FRONTEND_URL must be configured for OAuth redirects.");
+    }
+    return "http://localhost:5173";
+  }
+
+  let frontendUrl;
+  try {
+    frontendUrl = new URL(configuredUrl);
+  } catch {
+    throw new Error("FRONTEND_URL must be a valid absolute origin.");
+  }
+
+  const hostname = frontendUrl.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const isLocalhost = hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname === "::1" ||
+    /^127(?:\.\d{1,3}){3}$/.test(hostname);
+  const allowedProtocol = frontendUrl.protocol === "https:" ||
+    (!isProduction && frontendUrl.protocol === "http:");
+  if (!allowedProtocol || !frontendUrl.hostname || frontendUrl.hostname.includes('*') ||
+      frontendUrl.username ||
+      frontendUrl.password || frontendUrl.pathname !== "/" || frontendUrl.search ||
+      frontendUrl.hash || (isProduction && isLocalhost)) {
+    throw new Error(`FRONTEND_URL must be an exact${isProduction ? " HTTPS" : ""} origin.`);
+  }
+
+  return frontendUrl.origin;
+};
+
+const respondAfterMinimumTime = async (res, responseBody, startedAt) => {
+  const remainingMs = RESEND_MIN_RESPONSE_TIME_MS - (Date.now() - startedAt);
+  if (remainingMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, remainingMs));
+  }
+
+  return res.json(responseBody);
+};
+
+/**
+ * Dispatch verification email without making its provider latency observable
+ * in the public resend response.
+ */
+const dispatchVerificationEmail = (email, code, name, requestId) => {
+  sendVerificationEmail(email, code, name)
+    .then((emailResult) => {
+      if (!emailResult.success) {
+        logger.warn("verification_email_resend_not_accepted", {
+          requestId,
+          outcome: emailResult.outcome || "provider_error"
+        });
+      }
+    })
+    .catch((error) => {
+      logger.error("verification_email_resend_failed", {
+        requestId,
+        code: /^[A-Za-z0-9_-]{1,40}$/.test(String(error?.code || ""))
+          ? error.code
+          : "request_error"
+      });
+    });
+};
+
+const getVerificationExpiry = (issuedAt) =>
+  new Date(issuedAt.getTime() + EMAIL_VERIFICATION_CODE_TTL_MS);
+
+const isValidEmailAddress = (email) =>
+  typeof email === "string" &&
+  /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
 // ==================== PUBLIC ROUTES ====================
 
@@ -131,32 +253,34 @@ router.post("/register", async (req, res) => {
       semester
     });
 
-    // In development, auto-verify email for testing
+    let verificationCode = null;
     if (process.env.NODE_ENV === "development") {
       user.emailVerified = true;
     } else {
-      // Generate email verification token (production only)
-      user.generateEmailVerificationToken();
+      verificationCode = user.generateEmailVerificationCode();
     }
 
     await user.save();
 
     let emailSent = user.emailVerified;
     if (process.env.NODE_ENV !== "development") {
-      const emailResult = await sendVerificationEmail(
-        user.email,
-        user.emailVerificationToken,
-        user.name
-      );
+      const emailResult = await sendVerificationEmail(user.email, verificationCode, user.name);
       emailSent = emailResult.success;
       if (!emailSent) {
-        console.error("Verification email dispatch failed:", emailResult.error);
+        logger.warn("verification_email_registration_not_accepted", {
+          requestId: req.id,
+          outcome: emailResult.outcome || "provider_error"
+        });
       }
     }
 
     return res.status(201).json({
       success: true,
       emailSent,
+      ...(user.emailVerified ? {} : {
+        verificationExpiresAt: user.emailVerificationExpires.toISOString(),
+        resendAfterSeconds: RESEND_COOLDOWN_SECONDS
+      }),
       message: user.emailVerified
         ? "Registration successful! Your email is auto-verified in development mode."
         : emailSent
@@ -171,10 +295,10 @@ router.post("/register", async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Registration error:", error);
+    logAuthFailure("registration_failed", error, req);
     return res.status(500).json({
       success: false,
-      message: error.message
+      message: "Registration could not be completed. Please try again."
     });
   }
 });
@@ -251,10 +375,10 @@ router.post("/legacy-disabled/lecturer/register", protect, async (req, res) => {
       }
     });
   } catch (error) {
-    console.error("Lecturer registration error:", error);
+    logAuthFailure("lecturer_registration_failed", error, req);
     return res.status(500).json({
       success: false,
-      message: error.message
+      message: "Lecturer application could not be submitted. Please try again."
     });
   }
 });
@@ -348,10 +472,10 @@ router.post("/login", rateLimitLogin, async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Login error:", error);
+    logAuthFailure("login_failed", error, req);
     return res.status(500).json({
       success: false,
-      message: error.message
+      message: "Unable to log in right now."
     });
   }
 });
@@ -387,6 +511,9 @@ router.post("/verify-email", async (req, res) => {
     // Mark email as verified
     user.emailVerified = true;
     user.emailVerificationToken = null;
+    user.emailVerificationCodeDigest = null;
+    user.emailVerificationAttempts = 0;
+    user.emailVerificationLastSentAt = null;
     user.emailVerificationExpires = null;
 
     await user.save();
@@ -397,10 +524,113 @@ router.post("/verify-email", async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Email verification error:", error);
+    logAuthFailure("email_verification_failed", error, req);
     return res.status(500).json({
       success: false,
-      message: error.message
+      message: "Unable to verify this email right now."
+    });
+  }
+});
+
+const rateLimitVerificationCode = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxAttempts: 30,
+  getKey: (req) => req.ip || "unknown",
+  message: "Too many verification attempts. Please wait before trying again."
+});
+
+router.post("/verify-email-code", rateLimitVerificationCode, async (req, res) => {
+  try {
+    const email = typeof req.body?.email === "string" ? normalizeEmail(req.body.email) : "";
+    const code = typeof req.body?.code === "string" ? req.body.code : "";
+    if (!email || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter the email address and six-digit verification code."
+      });
+    }
+
+    const user = await User.findOne({ email, emailVerified: false });
+    const now = new Date();
+    if (!user || !user.emailVerificationCodeDigest || !user.emailVerificationExpires) {
+      return res.status(400).json({
+        success: false,
+        message: "No active verification code was found. Request a new code and try again."
+      });
+    }
+
+    if (user.emailVerificationExpires <= now) {
+      return res.status(400).json({
+        success: false,
+        message: "This verification code has expired. Request a new code."
+      });
+    }
+
+    if (user.emailVerificationAttempts >= EMAIL_VERIFICATION_MAX_ATTEMPTS) {
+      return res.status(429).json({
+        success: false,
+        message: "Too many incorrect codes. Request a new code to continue."
+      });
+    }
+
+    const candidateDigest = createEmailVerificationCodeDigest(email, code);
+    if (!safelyCompareDigests(user.emailVerificationCodeDigest, candidateDigest)) {
+      const updatedUser = await User.findOneAndUpdate({
+        _id: user._id,
+        emailVerified: false,
+        emailVerificationCodeDigest: user.emailVerificationCodeDigest,
+        emailVerificationExpires: { $gt: now },
+        emailVerificationAttempts: { $lt: EMAIL_VERIFICATION_MAX_ATTEMPTS }
+      }, {
+        $inc: { emailVerificationAttempts: 1 }
+      }, { new: true });
+
+      if (!updatedUser || updatedUser.emailVerificationAttempts >= EMAIL_VERIFICATION_MAX_ATTEMPTS) {
+        return res.status(429).json({
+          success: false,
+          message: "Too many incorrect codes. Request a new code to continue."
+        });
+      }
+
+      return res.status(400).json({
+        success: false,
+        message: "That verification code is incorrect. Check it and try again."
+      });
+    }
+
+    const verifiedUser = await User.findOneAndUpdate({
+      _id: user._id,
+      emailVerified: false,
+      emailVerificationCodeDigest: user.emailVerificationCodeDigest,
+      emailVerificationExpires: { $gt: now },
+      emailVerificationAttempts: { $lt: EMAIL_VERIFICATION_MAX_ATTEMPTS }
+    }, {
+      $set: {
+        emailVerified: true,
+        emailVerificationToken: null,
+        emailVerificationCodeDigest: null,
+        emailVerificationExpires: null,
+        emailVerificationAttempts: 0,
+        emailVerificationLastSentAt: null
+      }
+    }, { new: true });
+
+    if (!verifiedUser) {
+      return res.status(400).json({
+        success: false,
+        message: "This verification code is invalid, expired, or has already been used."
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: "Email verified successfully. You can now login."
+    });
+  } catch (error) {
+    logAuthFailure("email_code_verification_failed", error, req);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to verify this email right now."
     });
   }
 });
@@ -409,57 +639,242 @@ router.post("/verify-email", async (req, res) => {
  * POST /api/auth/send-verification-email
  * Resend verification email
  */
-router.post("/send-verification-email", async (req, res) => {
+const rateLimitVerificationResend = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxAttempts: 5,
+  getKey: (req) => req.ip || "unknown",
+  message: "Too many resend requests. Please wait before requesting another code."
+});
+
+router.post("/send-verification-email", rateLimitVerificationResend, async (req, res) => {
+  const requestStartedAt = Date.now();
+  let genericResponse;
+  let respondWithGenericResponse;
   try {
     const { email } = req.body;
 
-    if (!email) {
+    if (!isValidEmailAddress(email)) {
       return res.status(400).json({
         success: false,
-        message: "Email is required"
+        message: "Enter a valid email address."
       });
     }
 
-    const user = await User.findOne({ email: email.toLowerCase() });
+    const normalizedEmail = normalizeEmail(email);
+    const now = new Date();
+    const codeExpiresAt = getVerificationExpiry(now);
+    genericResponse = {
+      success: true,
+      message: "If an account needs email verification, a code will be sent shortly.",
+      retryAfterSeconds: RESEND_COOLDOWN_SECONDS
+    };
+    respondWithGenericResponse = () =>
+      respondAfterMinimumTime(res, genericResponse, requestStartedAt);
+    const user = await User.findOne({ email: normalizedEmail });
 
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: "User not found"
-      });
-    }
+    if (!user || user.emailVerified) return respondWithGenericResponse();
 
-    if (user.emailVerified) {
+    const cooldownCutoff = new Date(now.getTime() - EMAIL_VERIFICATION_RESEND_COOLDOWN_MS);
+    const code = generateEmailVerificationCode();
+    const updatedUser = await User.findOneAndUpdate({
+      _id: user._id,
+      emailVerified: false,
+      $or: [
+        { emailVerificationLastSentAt: null },
+        { emailVerificationLastSentAt: { $lte: cooldownCutoff } }
+      ]
+    }, {
+      $set: {
+        emailVerificationCodeDigest: createEmailVerificationCodeDigest(normalizedEmail, code),
+        emailVerificationToken: null,
+        emailVerificationExpires: codeExpiresAt,
+        emailVerificationAttempts: 0,
+        emailVerificationLastSentAt: now
+      }
+    }, { new: true });
+
+      if (!updatedUser) return respondWithGenericResponse();
+
+      dispatchVerificationEmail(user.email, code, user.name, req.id);
+      return respondWithGenericResponse();
+  } catch (error) {
+    logger.error("verification_resend_request_failed", {
+        requestId: req.id,
+        code: /^[A-Za-z0-9_-]{1,40}$/.test(String(error?.code || ""))
+          ? error.code
+          : "request_error"
+    });
+      if (respondWithGenericResponse) return respondWithGenericResponse();
+    return res.status(500).json({ success: false, message: "Unable to process this request." });
+  }
+});
+
+router.post("/change-unverified-email", rateLimitVerificationResend, async (req, res) => {
+  try {
+    const currentEmail = typeof req.body?.email === "string"
+      ? normalizeEmail(req.body.email)
+      : "";
+    const newEmail = typeof req.body?.newEmail === "string"
+      ? normalizeEmail(req.body.newEmail)
+      : "";
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+
+    if (!isValidEmailAddress(currentEmail) || !isValidEmailAddress(newEmail) || !password) {
       return res.status(400).json({
         success: false,
-        message: "Email is already verified"
+        message: "Enter valid email addresses and your current password."
       });
     }
 
-    // Generate new verification token
-    const verificationToken = user.generateEmailVerificationToken();
-    await user.save();
+    const user = await User.findOne({ email: currentEmail });
+    if (!user || user.emailVerified || !user.password) {
+      return res.status(403).json({
+        success: false,
+        message: "Unable to change this unverified account email. Check your credentials."
+      });
+    }
 
-    // Send email
-    const emailResult = await sendVerificationEmail(user.email, verificationToken, user.name);
+    const now = new Date();
+    const attemptWindowCutoff = new Date(now.getTime() - EMAIL_CHANGE_PASSWORD_WINDOW_MS);
+    const attemptWindowActive = user.emailChangeAttemptWindowStartedAt &&
+      user.emailChangeAttemptWindowStartedAt > attemptWindowCutoff;
+    if (attemptWindowActive &&
+      user.emailChangeAttempts >= EMAIL_CHANGE_PASSWORD_MAX_ATTEMPTS) {
+      return res.status(429).json({
+        success: false,
+        message: "Too many email change attempts. Please wait before trying again."
+      });
+    }
+
+    if (!(await user.comparePassword(password))) {
+      const filter = {
+        _id: user._id,
+        email: currentEmail,
+        password: user.password,
+        emailVerified: false,
+        emailChangeAttemptWindowStartedAt: user.emailChangeAttemptWindowStartedAt || null,
+        ...(attemptWindowActive
+          ? { emailChangeAttempts: { $lt: EMAIL_CHANGE_PASSWORD_MAX_ATTEMPTS } }
+          : {})
+      };
+      const update = attemptWindowActive
+        ? {
+          $inc: { emailChangeAttempts: 1 }
+        }
+        : {
+          $set: {
+            emailChangeAttempts: 1,
+            emailChangeAttemptWindowStartedAt: now
+          }
+        };
+      const updatedUser = await User.findOneAndUpdate(filter, update, { new: true });
+      if (!updatedUser ||
+          updatedUser.emailChangeAttempts >= EMAIL_CHANGE_PASSWORD_MAX_ATTEMPTS) {
+        return res.status(429).json({
+          success: false,
+          message: "Too many email change attempts. Please wait before trying again."
+        });
+      }
+
+      return res.status(403).json({
+        success: false,
+        message: "Unable to change this unverified account email. Check your credentials."
+      });
+    }
+
+    if (currentEmail === newEmail) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter a different email address."
+      });
+    }
+
+    const cooldownCutoff = new Date(now.getTime() - EMAIL_VERIFICATION_RESEND_COOLDOWN_MS);
+    if (user.emailVerificationLastSentAt &&
+      user.emailVerificationLastSentAt > cooldownCutoff) {
+      return res.status(429).json({
+        success: false,
+        message: "Please wait before requesting another verification code.",
+        retryAfterSeconds: RESEND_COOLDOWN_SECONDS
+      });
+    }
+
+    const existingUser = await User.findOne({ email: newEmail });
+    if (existingUser) {
+      return res.status(409).json({
+        success: false,
+        message: "That email address cannot be used."
+      });
+    }
+
+    const code = generateEmailVerificationCode();
+    const codeExpiresAt = getVerificationExpiry(now);
+    let updatedUser;
+    try {
+    updatedUser = await User.findOneAndUpdate({
+      _id: user._id,
+      email: currentEmail,
+      password: user.password,
+      emailVerified: false,
+      $or: [
+        { emailVerificationLastSentAt: null },
+        { emailVerificationLastSentAt: { $lte: cooldownCutoff } }
+      ]
+    }, {
+      $set: {
+        email: newEmail,
+        emailVerificationToken: null,
+        emailVerificationCodeDigest: createEmailVerificationCodeDigest(newEmail, code),
+        emailVerificationExpires: codeExpiresAt,
+        emailVerificationAttempts: 0,
+        emailVerificationLastSentAt: now,
+        emailChangeAttempts: 0,
+        emailChangeAttemptWindowStartedAt: null
+      }
+    }, { new: true, runValidators: true });
+    } catch (error) {
+      if (error?.code === 11000) {
+        return res.status(409).json({
+          success: false,
+          message: "That email address cannot be used."
+        });
+      }
+      throw error;
+    }
+
+    if (!updatedUser) {
+      return res.status(409).json({
+        success: false,
+        message: "The account changed while processing this request. Please try again."
+      });
+    }
+
+    const emailResult = await sendVerificationEmail(newEmail, code, updatedUser.name);
     if (!emailResult.success) {
-      console.error("Verification email resend failed:", emailResult.error);
-      return res.status(503).json({
-        success: false,
-        message: "Your account exists, but the verification email could not be sent. Please try again later."
+      logger.warn("verification_email_change_not_accepted", {
+        requestId: req.id,
+        outcome: emailResult.outcome || "provider_error"
       });
     }
 
     return res.json({
       success: true,
-      message: "Verification email sent. Please check your inbox."
+      email: updatedUser.email,
+      emailSent: emailResult.success,
+      message: emailResult.success
+        ? "Email updated. Check the new address for a verification code."
+        : "Email updated, but the code could not be sent. Request another code after the cooldown.",
+      verificationExpiresAt: codeExpiresAt.toISOString(),
+      retryAfterSeconds: RESEND_COOLDOWN_SECONDS
     });
-
   } catch (error) {
-    console.error("Send verification email error:", error);
+    logger.error("unverified_email_change_failed", {
+      requestId: req.id,
+      code: /^[A-Za-z0-9_-]{1,40}$/.test(String(error?.code || "")) ? error.code : "request_error"
+    });
     return res.status(500).json({
       success: false,
-      message: error.message
+      message: "Unable to change this email right now."
     });
   }
 });
@@ -581,7 +996,12 @@ router.post("/reset-password", async (req, res) => {
     // Auto-verify email since user proved they have access to it by clicking reset link
     user.emailVerified = true;
     user.emailVerificationToken = null;
+    user.emailVerificationCodeDigest = null;
+    user.emailVerificationAttempts = 0;
+    user.emailVerificationLastSentAt = null;
     user.emailVerificationExpires = null;
+    user.emailChangeAttempts = 0;
+    user.emailChangeAttemptWindowStartedAt = null;
 
     await user.save();
 
@@ -597,10 +1017,10 @@ router.post("/reset-password", async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Reset password error:", error);
+    logAuthFailure("password_reset_failed", error, req);
     return res.status(500).json({
       success: false,
-      message: error.message
+      message: "Unable to reset the password right now."
     });
   }
 });
@@ -664,10 +1084,10 @@ router.post("/refresh", async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Refresh token error:", error);
+    logAuthFailure("refresh_token_failed", error, req);
     return res.status(500).json({
       success: false,
-      message: error.message
+      message: "Unable to refresh the session right now."
     });
   }
 });
@@ -682,7 +1102,7 @@ router.get("/me", protect, async (req, res) => {
   try {
     const user = await User.findById(req.user.id)
       .populate("department", "name code")
-      .select("-password -refreshTokens -emailVerificationToken -resetPasswordToken -plan -subscriptionType -subscriptionSemester -subscriptionExpiresAt -paystackPayment -marketplaceSuspended");
+      .select("-password -refreshTokens -emailVerificationToken -emailVerificationCodeDigest -emailVerificationAttempts -emailVerificationLastSentAt -emailVerificationExpires -emailChangeAttempts -emailChangeAttemptWindowStartedAt -oauthExchangeCodeDigest -oauthExchangeCodeExpiresAt -resetPasswordToken -resetPasswordExpires -plan -subscriptionType -subscriptionSemester -subscriptionExpiresAt -paystackPayment -marketplaceSuspended");
 
     if (!user) {
       return res.status(404).json({
@@ -693,14 +1113,14 @@ router.get("/me", protect, async (req, res) => {
 
     return res.json({
       success: true,
-      user
+      user: sanitizeUserForResponse(user)
     });
 
   } catch (error) {
-    console.error("Get user error:", error);
+    logAuthFailure("get_current_user_failed", error, req);
     return res.status(500).json({
       success: false,
-      message: error.message
+      message: "Unable to load the user profile right now."
     });
   }
 });
@@ -728,10 +1148,10 @@ router.post("/logout", protect, async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Logout error:", error);
+    logAuthFailure("logout_failed", error, req);
     return res.status(500).json({
       success: false,
-      message: error.message
+      message: "Unable to log out right now."
     });
   }
 });
@@ -756,10 +1176,10 @@ router.post("/logout-all", protect, async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Logout all error:", error);
+    logAuthFailure("logout_all_failed", error, req);
     return res.status(500).json({
       success: false,
-      message: error.message
+      message: "Unable to log out of all sessions right now."
     });
   }
 }); 
@@ -821,10 +1241,10 @@ router.post("/change-password", protect, async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Change password error:", error);
+    logAuthFailure("change_password_failed", error, req);
     return res.status(500).json({
       success: false,
-      message: error.message
+      message: "Unable to change the password right now."
     });
   }
 });
@@ -837,12 +1257,30 @@ router.post("/change-password", protect, async (req, res) => {
  */
 router.get(
   "/google",
-  (req, res, next) => {
-    const callbackURL = passport.buildCallbackUrl(req);
-    passport.authenticate("google", {
-      scope: ["profile", "email"],
-      callbackURL
-    })(req, res, next);
+  async (req, res, next) => {
+    try {
+      const callbackURL = passport.buildCallbackUrl(req);
+      const state = generateOAuthState();
+      const issuedAt = new Date();
+
+      await OAuthState.create({
+        stateDigest: createOAuthStateDigest(state),
+        expiresAt: new Date(issuedAt.getTime() + OAUTH_STATE_TTL_MS)
+      });
+
+      res.cookie(OAUTH_STATE_COOKIE_NAME, state, {
+        ...getOAuthStateCookieOptions(),
+        maxAge: OAUTH_STATE_TTL_MS
+      });
+
+      return passport.authenticate("google", {
+        scope: ["profile", "email"],
+        callbackURL,
+        state
+      })(req, res, next);
+    } catch (error) {
+      return next(error);
+    }
   }
 );
 
@@ -852,13 +1290,49 @@ router.get(
  */
 router.get(
   "/google/callback",
-  (req, res, next) => {
-    const callbackURL = passport.buildCallbackUrl(req);
-    passport.authenticate("google", {
-      session: false,
-      callbackURL,
-      failureRedirect: (process.env.FRONTEND_URL || 'http://localhost:5173') + "/login?error=auth_failed"
-    })(req, res, next);
+  async (req, res, next) => {
+    const cookieState = req.cookies?.[OAUTH_STATE_COOKIE_NAME];
+    clearOAuthStateCookie(res);
+
+    let frontendUrl;
+    try {
+      frontendUrl = getFrontendUrl();
+    } catch (error) {
+      return next(error);
+    }
+
+    const returnedState = typeof req.query?.state === "string" ? req.query.state : "";
+    if (!safelyCompareOAuthStates(cookieState, returnedState)) {
+      return res.redirect(`${frontendUrl}/login?error=auth_failed`);
+    }
+
+    try {
+      const pendingState = await OAuthState.findOne({
+        stateDigest: createOAuthStateDigest(returnedState),
+        expiresAt: { $gt: new Date() }
+      });
+      if (!pendingState) {
+        return res.redirect(`${frontendUrl}/login?error=auth_failed`);
+      }
+
+      if (typeof req.query?.error === "string" ||
+          typeof req.query?.code !== "string" || !req.query.code) {
+        await OAuthState.findOneAndDelete({
+          stateDigest: createOAuthStateDigest(returnedState),
+          expiresAt: { $gt: new Date() }
+        });
+        return res.redirect(`${frontendUrl}/login?error=auth_failed`);
+      }
+
+      const callbackURL = passport.buildCallbackUrl(req);
+      return passport.authenticate("google", {
+        session: false,
+        callbackURL,
+        failureRedirect: `${frontendUrl}/login?error=auth_failed`
+      })(req, res, next);
+    } catch (error) {
+      return next(error);
+    }
   },
   async (req, res) => {
     try {
@@ -869,34 +1343,96 @@ router.get(
         throw new Error("User not found after authentication");
       }
 
-      // Generate tokens
-      const { accessToken, refreshToken } = generateTokenPair(user._id, {
-        email: user.email,
-        role: user.role
-      });
-
-      // Save refresh token to user
-      user.addRefreshToken(refreshToken);
-      user.lastLogin = new Date();
+      const frontendUrl = getFrontendUrl();
+      const exchangeCode = user.generateOAuthExchangeCode();
       user.emailVerified = true; // Google verified emails are already verified
       await user.save();
 
-      // Set refresh token cookie
-      setRefreshTokenCookie(res, refreshToken);
-
-      // Redirect to frontend with tokens
-      const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
-      res.redirect(
-        `${frontendUrl}/oauth-callback?accessToken=${accessToken}&userId=${user._id}`
-      );
+      res.redirect(`${frontendUrl}/auth/callback?code=${encodeURIComponent(exchangeCode)}`);
 
     } catch (error) {
-      console.error("Google OAuth callback error:", error);
-      const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
-      res.redirect(`${frontendUrl}/login?error=${encodeURIComponent(error.message)}`);
+      logAuthFailure("google_oauth_callback_failed", error, req);
+      try {
+        res.redirect(`${getFrontendUrl()}/login?error=auth_failed`);
+      } catch {
+        res.status(500).json({ success: false, message: "Google sign-in could not be completed." });
+      }
     }
   }
 );
+
+const rateLimitOAuthExchange = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxAttempts: 20,
+  getKey: (req) => req.ip || "unknown",
+  message: "Too many sign-in attempts. Please try again later."
+});
+
+router.post("/oauth/exchange", rateLimitOAuthExchange, async (req, res) => {
+  try {
+    const code = typeof req.body?.code === "string" ? req.body.code : "";
+    if (!/^[a-f0-9]{64}$/i.test(code)) {
+      return res.status(400).json({
+        success: false,
+        message: "Google sign-in has expired or is invalid. Please try again."
+      });
+    }
+
+    const candidateUser = await User.findOne({
+      oauthExchangeCodeDigest: createOAuthExchangeCodeDigest(code),
+      oauthExchangeCodeExpiresAt: { $gt: new Date() }
+    });
+
+    if (!candidateUser) {
+      return res.status(400).json({
+        success: false,
+        message: "Google sign-in has expired or was already used. Please try again."
+      });
+    }
+
+    const now = new Date();
+    const refreshToken = generateRefreshToken(candidateUser._id);
+    const user = await User.findOneAndUpdate({
+      _id: candidateUser._id,
+      oauthExchangeCodeDigest: createOAuthExchangeCodeDigest(code),
+      oauthExchangeCodeExpiresAt: { $gt: now }
+    }, {
+      $set: {
+        oauthExchangeCodeDigest: null,
+        oauthExchangeCodeExpiresAt: null,
+        lastLogin: now,
+        emailVerified: true
+      },
+      $push: {
+        refreshTokens: {
+          $each: [{ token: refreshToken, createdAt: now }],
+          $slice: -5
+        }
+      }
+    }, { new: true });
+
+    if (!user) {
+      return res.status(400).json({
+        success: false,
+        message: "Google sign-in has expired or was already used. Please try again."
+      });
+    }
+
+    const accessToken = generateAccessToken(user._id, {
+      email: user.email,
+      role: user.role
+    });
+    setRefreshTokenCookie(res, refreshToken);
+
+    return res.json({ success: true, accessToken });
+  } catch (error) {
+    logAuthFailure("google_oauth_exchange_failed", error, req);
+    return res.status(500).json({
+      success: false,
+      message: "Google sign-in could not be completed. Please try again."
+    });
+  }
+});
 
 // ==================== HEALTH CHECK ====================
 
@@ -952,12 +1488,21 @@ router.post("/test-email", protect, async (req, res) => {
       }
     });
   } catch (error) {
-    console.error('Test email error:', error);
+    logAuthFailure("test_email_failed", error, req);
     return res.status(500).json({
       success: false,
-      message: 'Error sending test email: ' + error.message
+      message: "Unable to send a test email right now."
     });
   }
+});
+
+router.use((error, req, res, next) => {
+  logAuthFailure("authentication_route_failed", error, req);
+  if (res.headersSent) return next(error);
+  return res.status(500).json({
+    success: false,
+    message: "Authentication request could not be completed."
+  });
 });
 
 module.exports = router;

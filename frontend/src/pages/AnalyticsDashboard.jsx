@@ -340,8 +340,9 @@ export function StudentAnalyticsView({
         <>
           <section className="student-analytics-summary" aria-label="Performance overview">
             <article className="student-analytics-card">
-              <span>Completed practice tests</span>
+              <span>Total examinations</span>
               <strong>{overview.totalCompletedAttempts}</strong>
+              <small>Each completed attempt counted once</small>
             </article>
             <article className="student-analytics-card">
               <span>Average score</span>
@@ -349,8 +350,13 @@ export function StudentAnalyticsView({
               <small>Fully graded attempts only</small>
             </article>
             <article className="student-analytics-card">
-              <span>Best score</span>
+              <span>Highest score</span>
               <strong>{formatPercent(overview.bestScorePercentage)}</strong>
+              <small>Fully graded attempts only</small>
+            </article>
+            <article className="student-analytics-card">
+              <span>Lowest score</span>
+              <strong>{formatPercent(overview.lowestScorePercentage)}</strong>
               <small>Fully graded attempts only</small>
             </article>
             <article className="student-analytics-card">
@@ -447,18 +453,25 @@ export function StudentAnalyticsView({
                 ? "Not enough completed attempts to determine a trend."
                 : analytics.trend?.direction || "Not available"}
             </p>
-            <TrendChart attempts={attempts} />
-            <h3>Recent performance</h3>
-            {recentAttempts.length ? (
-              <ul className="student-analytics-recent">
-                {recentAttempts.map((attempt) => (
-                  <li key={String(attempt.attemptId)}>
-                    <span>{formatDate(attempt.completedAt)}</span>
-                    <strong>{formatPercent(attempt.scorePercentage)}</strong>
-                  </li>
-                ))}
-              </ul>
-            ) : <p className="student-analytics-muted">No fully graded attempts are available for a recent-performance summary.</p>}
+            <div className="student-analytics-performance-grid">
+              <div className="student-analytics-performance-chart">
+                <h3>Score trend</h3>
+                <TrendChart attempts={attempts} />
+              </div>
+              <aside className="student-analytics-performance-recent" aria-labelledby="student-analytics-recent-title">
+                <h3 id="student-analytics-recent-title">Recent performance</h3>
+                {recentAttempts.length ? (
+                  <ul className="student-analytics-recent">
+                    {recentAttempts.map((attempt) => (
+                      <li key={String(attempt.attemptId)}>
+                        <span>{formatDate(attempt.completedAt)}</span>
+                        <strong>{formatPercent(attempt.scorePercentage)}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="student-analytics-muted">No fully graded attempts are available for a recent-performance summary.</p>}
+              </aside>
+            </div>
           </section>
 
           <section className="topics-section student-analytics-section">
@@ -488,6 +501,8 @@ export function StudentAnalyticsView({
                       <div><dt>Completed attempts</dt><dd>{course.completedAttempts}</dd></div>
                       <div><dt>Fully graded attempts</dt><dd>{course.gradedAttempts}</dd></div>
                       <div><dt>Average score</dt><dd>{formatPercent(course.averageScorePercentage)}</dd></div>
+                      <div><dt>Highest score</dt><dd>{formatPercent(course.bestScorePercentage)}</dd></div>
+                      <div><dt>Lowest score</dt><dd>{formatPercent(course.lowestScorePercentage)}</dd></div>
                       <div>
                         <dt>Score trend</dt>
                         <dd>

@@ -22,10 +22,10 @@ function LocationProbe() {
   return <output data-testid="current-path">{location.pathname}</output>
 }
 
-function renderApp(initialPath, user = null) {
+function renderApp(initialPath, user = null, loading = false) {
   mocks.useAuth.mockReturnValue({
     user,
-    loading: false,
+    loading,
     isAuthenticated: Boolean(user),
     login: vi.fn(),
     API_BASE: ''
@@ -39,12 +39,6 @@ function renderApp(initialPath, user = null) {
   )
 }
 
-function getAppRoutes() {
-  const appChildren = React.Children.toArray(App().props.children)
-  const routesElement = appChildren.find((child) => child.type === Routes)
-  return React.Children.toArray(routesElement.props.children)
-}
-
 beforeEach(() => {
   vi.clearAllMocks()
 })
@@ -53,9 +47,25 @@ afterEach(() => {
   cleanup()
 })
 
+const getRoutes = () => {
+  let routesElement
+  const visit = (element) => {
+    React.Children.forEach(element, (child) => {
+      if (routesElement || !React.isValidElement(child)) return
+      if (child.type.name === 'Routes') {
+        routesElement = child
+        return
+      }
+      visit(child.props.children)
+    })
+  }
+  visit(App())
+  return React.Children.toArray(routesElement.props.children)
+}
+
 describe('admin route access', () => {
   it('keeps the admin dashboard and existing content route behind AdminOnly', () => {
-    const routes = getAppRoutes()
+    const routes = getRoutes()
 
     for (const path of ['/admin', '/admin/content', '/admin/questions', '/admin/questions/:questionId/edit']) {
       const route = routes.find((candidate) => candidate.props.path === path)
@@ -67,7 +77,7 @@ describe('admin route access', () => {
   })
 
   it('keeps the student dashboard protected at its explicit route', () => {
-    const routes = getAppRoutes()
+    const routes = getRoutes()
     const dashboardRoute = routes.find((candidate) => candidate.props.path === '/dashboard')
 
     expect(dashboardRoute.props.element.type.name).toBe('Protected')
@@ -75,6 +85,16 @@ describe('admin route access', () => {
 })
 
 describe('public home and role redirects', () => {
+  it('does not expose public account actions while restoring an authenticated session', () => {
+    renderApp('/', null, true)
+
+    expect(screen.getByText('Loading...')).toBeTruthy()
+    expect(screen.queryByRole('heading', {
+      name: 'A Smarter Way to Manage Learning and Academic Progress.'
+    })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Log in' })).toBeNull()
+  })
+
   it('shows the public landing page at / for unauthenticated visitors', async () => {
     renderApp('/')
 
@@ -148,5 +168,13 @@ describe('landing page navigation', () => {
     fireEvent.click(within(navigation).getByRole('link', { name: 'Features' }))
     expect(screen.getByRole('button', { name: 'Open navigation' }).getAttribute('aria-expanded')).toBe('false')
     expect(navigation.classList.contains('is-open')).toBe(false)
+  })
+})
+
+describe('authentication callback route', () => {
+  it('registers the frontend callback path used by the backend OAuth redirect', () => {
+    const callback = getRoutes().find((route) => route.props.path === '/auth/callback')
+    expect(callback).toBeDefined()
+    expect(callback.props.element.type.name).toBe('OAuthCallback')
   })
 })

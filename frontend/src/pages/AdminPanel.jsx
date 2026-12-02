@@ -290,12 +290,13 @@ export default function AdminPanel() {
           difficulty: sub.difficulty,
         })) : [],
         course: questionCourse,
-        department: courses.find(c => c._id === questionCourse)?.department?._id || ''
+        department: courses.find(c => c._id === questionCourse)?.department?._id || '',
+        approvalStatus: 'draft'
       }
 
       const res = await apiPost('/api/questions', payload)
       if (res.success) {
-        alert('Question added successfully!')
+        alert('Question saved as a draft. Add a source past-question paper in Add and manage questions before publishing it for CBT.')
         setQuestionData({
           topic: '',
           question: '',
@@ -461,9 +462,9 @@ export default function AdminPanel() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100">
-      <div className="bg-gradient-to-r from-red-600 to-orange-600 text-white px-6 py-8">
-        <div className="max-w-6xl mx-auto">
+    <div className="admin-panel-page min-h-screen bg-gradient-to-br from-slate-50 to-slate-100">
+      <header className="admin-panel-header bg-gradient-to-r from-red-600 to-orange-600 text-white px-6 py-8">
+        <div className="admin-panel-header-content max-w-6xl mx-auto">
           <h1 className="text-4xl font-bold mb-2">🛡️ Admin Panel</h1>
           <p className="text-red-100">Manage courses, CBT sets, materials, and past questions</p>
           <button type="button" onClick={() => navigate('/admin/content')} className="mt-4 rounded-lg bg-white px-4 py-2 font-semibold text-red-700">
@@ -472,11 +473,14 @@ export default function AdminPanel() {
           <button type="button" onClick={() => navigate('/admin/question-extractions')} className="mt-4 ml-2 rounded-lg bg-white px-4 py-2 font-semibold text-red-700">
             Review extracted questions
           </button>
+          <button type="button" onClick={() => navigate('/admin/questions')} className="mt-4 ml-2 rounded-lg bg-white px-4 py-2 font-semibold text-red-700">
+            Add and manage questions
+          </button>
         </div>
-      </div>
+      </header>
 
-      <div className="max-w-6xl mx-auto px-6 py-8">
-        <div className="flex gap-2 mb-6 flex-wrap">
+      <div className="admin-panel-content max-w-6xl mx-auto px-6 py-8">
+        <div className="admin-panel-tabs flex gap-2 mb-6 flex-wrap">
           {['addCourse', 'uploadMaterial', 'uploadPastQuestion', 'uploadCBT', 'viewCourses', 'manageStudentDepartments', 'viewMaterials', 'viewQuestions'].map(tab => (
             <button
               key={tab}

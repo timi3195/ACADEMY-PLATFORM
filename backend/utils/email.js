@@ -222,7 +222,14 @@ const deliverTransactionalEmail = async (mailOptions, provider, timeoutMs = EMAI
 /**
  * Send email verification email
  */
-const sendVerificationEmail = async (email, token, userName) => {
+const escapeHtml = (value) => String(value)
+  .replace(/&/g, "&amp;")
+  .replace(/</g, "&lt;")
+  .replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;")
+  .replace(/'/g, "&#39;");
+
+const sendVerificationEmail = async (email, code, userName) => {
   // Skip email in development if configured
   if (process.env.NODE_ENV === "development" && process.env.SKIP_EMAIL_IN_DEV === "true") {
     logger.info("verification_email_skipped", {
@@ -236,37 +243,41 @@ const sendVerificationEmail = async (email, token, userName) => {
   const requestId = buildRequestId();
   const provider = getConfiguredProvider();
   try {
-    if (process.env.NODE_ENV === "production" && !process.env.FRONTEND_URL) {
-      const error = new Error("FRONTEND_URL must be configured to send verification links.");
-      error.code = "FRONTEND_URL_CONFIGURATION";
-      throw error;
-    }
-
-    const verificationUrl = `${process.env.FRONTEND_URL}/verify-email?token=${token}`;
     const fromEmail = process.env.EMAIL_FROM || (process.env.NODE_ENV === "production" ? "" : "noreply@academyplatform.com");
+    const safeName = escapeHtml(userName || "there");
     const mailOptions = {
       from: fromEmail,
       to: email,
-      subject: "Verify Your Email - Academy Platform",
+      subject: "Your Academy Platform Verification Code",
       html: `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <h2>Welcome to Academy Platform, ${userName}!</h2>
-        <p>Thank you for signing up. Please verify your email address to activate your account.</p>
-        
-        <div style="text-align: center; margin: 30px 0;">
-          <a href="${verificationUrl}" style="background-color: #007bff; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; display: inline-block;">
-            Verify Email
-          </a>
+        <div style="margin:0;padding:24px 12px;background:#f3f6fb;font-family:Arial,Helvetica,sans-serif;color:#17233c;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;">
+            <tr>
+              <td style="padding:28px 24px;background:#173b72;color:#ffffff;text-align:center;">
+                <div style="font-size:13px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;">Academy Platform</div>
+                <h1 style="margin:12px 0 0;font-size:24px;line-height:1.3;">Verify your email address</h1>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:28px 24px 32px;">
+                <p style="margin:0 0 16px;font-size:16px;line-height:1.6;">Hello ${safeName},</p>
+                <p style="margin:0;font-size:16px;line-height:1.6;">Use this verification code to finish creating your Academy Platform account:</p>
+                <div style="margin:24px 0;padding:18px 12px;border:1px solid #dce5f2;border-radius:12px;background:#f7f9fc;text-align:center;">
+                  <span style="font-family:Consolas,'Courier New',monospace;font-size:32px;font-weight:700;letter-spacing:8px;color:#173b72;">${code}</span>
+                </div>
+                <p style="margin:0 0 14px;font-size:15px;line-height:1.6;"><strong>This code expires in five minutes.</strong></p>
+                <p style="margin:0 0 14px;font-size:14px;line-height:1.6;color:#42516a;">For your security, never share this code with anyone. Academy Platform will never ask you to send it to us.</p>
+                <p style="margin:0;font-size:14px;line-height:1.6;color:#42516a;">If you did not request this code, you can ignore this email. No account will be verified without the code.</p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:16px 24px;background:#f7f9fc;text-align:center;font-size:12px;line-height:1.5;color:#68758a;">
+                Academy Platform · Learning starts here
+              </td>
+            </tr>
+          </table>
         </div>
-        
-        <p>Or copy this link: <a href="${verificationUrl}">${verificationUrl}</a></p>
-        
-        <p style="color: #666; font-size: 12px;">
-          This link will expire in 24 hours.
-          If you didn't create this account, please ignore this email.
-        </p>
-      </div>
-    `
+      `
     };
 
     logger.info("verification_email_send_attempted", { requestId, provider });

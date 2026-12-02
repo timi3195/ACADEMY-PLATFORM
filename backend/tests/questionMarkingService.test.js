@@ -1,8 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Question = require("../models/Question");
+const Course = require("../models/course");
 const QuestionMarkingVersion = require("../models/QuestionMarkingVersion");
 const PastQuestionPaper = require("../models/PastQuestionPaper");
+const QuizSession = require("../models/QuizSession");
 const gemini = require("../utils/gemini");
 const markingService = require("../services/questionMarkingService");
 
@@ -16,6 +18,12 @@ let questions;
 let papers;
 let versions;
 let generationCalls;
+const courseRecord = {
+  _id: COURSE_ID,
+  department: DEPARTMENT_ID,
+  level: "ND1",
+  semester: "First"
+};
 
 const makeQuestion = (overrides = {}) => ({
   _id: QUESTION_ID,
@@ -77,6 +85,11 @@ const setupMocks = () => {
   versions = new Map();
   generationCalls = 0;
   Question.findById = async (id) => questions.get(String(id)) || null;
+  Question.findOne = async ({ _id, course }) => {
+    const question = questions.get(String(_id));
+    return question && String(question.course) === String(course) ? question : null;
+  };
+  Course.findById = async (id) => String(id) === COURSE_ID ? courseRecord : null;
   PastQuestionPaper.findById = async (id) => papers.get(String(id)) || null;
   QuestionMarkingVersion.findOne = async ({ generationKey }) =>
     [...versions.values()].find((version) => version.generationKey === generationKey) || null;
@@ -105,6 +118,8 @@ const setupMocks = () => {
 
 const restoreMocks = () => {
   Question.findById = originals.questionFindById;
+  Question.findOne = originals.questionFindOne;
+  Course.findById = originals.courseFindById;
   PastQuestionPaper.findById = originals.paperFindById;
   QuestionMarkingVersion.findOne = originals.versionFindOne;
   QuestionMarkingVersion.countDocuments = originals.versionCountDocuments;
@@ -115,6 +130,8 @@ const restoreMocks = () => {
 
 test.before(() => {
   originals.questionFindById = Question.findById;
+  originals.questionFindOne = Question.findOne;
+  originals.courseFindById = Course.findById;
   originals.paperFindById = PastQuestionPaper.findById;
   originals.versionFindOne = QuestionMarkingVersion.findOne;
   originals.versionCountDocuments = QuestionMarkingVersion.countDocuments;
@@ -265,6 +282,117 @@ test("approved question generation is content-hashed, versioned and idempotent",
   assert.notEqual(changed.version.contentHash, first.version.contentHash);
 });
 
+test("a failed existing version is regenerated with the approved marking service", async () => {
+  const first = await markingService.generateForQuestion(QUESTION_ID, "reviewer-id");
+  first.version.status = "failed";
+  first.version.failureCode = "rate_limited";
+  first.version.marking = undefined;
+
+  const retried = await markingService.generateForQuestion(QUESTION_ID, "reviewer-id");
+
+  assert.equal(retried.status, "ready");
+  assert.equal(retried.version._id, first.version._id);
+  assert.equal(retried.version.version, first.version.version);
+  assert.equal(retried.version.questionOrigin, first.version.questionOrigin);
+  assert.equal(retried.version.sourcePaper, first.version.sourcePaper);
+  assert.equal(generationCalls, 2);
+});
+
+test("regeneration leaves existing quiz marking snapshots unchanged", async () => {
+  const sessionSnapshot = Object.freeze({
+    markingVersionId: "marking-1",
+    markingSnapshot: Object.freeze({
+      objective: Object.freeze({
+        correctOptionId: "option-b",
+        verificationOptionId: "option-b"
+      })
+    })
+  });
+  const originalSnapshot = JSON.stringify(sessionSnapshot);
+  const originalUpdateMany = QuizSession.updateMany;
+  let sessionWrites = 0;
+  QuizSession.updateMany = async () => {
+    sessionWrites += 1;
+  };
+
+  try {
+    const first = await markingService.generateForQuestion(QUESTION_ID, "reviewer-id");
+    first.version.status = "failed";
+    first.version.failureCode = "rate_limited";
+    first.version.marking = undefined;
+    await markingService.generateForQuestion(QUESTION_ID, "reviewer-id");
+  } finally {
+    QuizSession.updateMany = originalUpdateMany;
+  }
+
+  assert.equal(sessionWrites, 0);
+  assert.equal(JSON.stringify(sessionSnapshot), originalSnapshot);
+});
+
+test("an unusable ready payload is regenerated while a valid ready version is reused", async () => {
+  const first = await markingService.generateForQuestion(QUESTION_ID, "reviewer-id");
+  first.version.marking.objective.correctOptionId = "invalid-option";
+  first.version.marking.objective.verificationOptionId = "invalid-option";
+
+  const repaired = await markingService.generateForQuestion(QUESTION_ID, "reviewer-id");
+  const reused = await markingService.generateForQuestion(QUESTION_ID, "reviewer-id");
+
+  assert.equal(repaired.status, "ready");
+  assert.equal(repaired.version._id, first.version._id);
+  assert.equal(repaired.version.version, first.version.version);
+  assert.equal(reused.version._id, repaired.version._id);
+  assert.equal(generationCalls, 2);
+});
+
+test("course-scoped generation rejects a question reassigned after preflight", async () => {
+  const expectedCourseId = questions.get(QUESTION_ID).course;
+  questions.get(QUESTION_ID).course = "507f1f77bcf86cd799439099";
+
+  const result = await markingService.generateForQuestion(
+    QUESTION_ID,
+    "reviewer-id",
+    { expectedCourseId }
+  );
+
+  assert.equal(result.status, "invalid");
+  assert.match(result.reason, /no longer in the expected course/);
+  assert.equal(versions.size, 0);
+  assert.equal(generationCalls, 0);
+});
+
+test("generation discards its result when question content changes during the provider call", async () => {
+  gemini.generateQuestionMarking = async () => {
+    generationCalls += 1;
+    questions.get(QUESTION_ID).question = "Changed while marking was generated.";
+    return generatedObjective();
+  };
+
+  const result = await markingService.generateForQuestion(QUESTION_ID, "reviewer-id");
+
+  assert.equal(result.status, "failed");
+  assert.deepEqual(result.version.validationErrors, [
+    "The question or course changed during marking generation."
+  ]);
+  assert.equal(result.version.failureCode, "");
+  assert.equal(generationCalls, 1);
+});
+
+test("generation discards its result when course association changes during the provider call", async () => {
+  gemini.generateQuestionMarking = async () => {
+    generationCalls += 1;
+    questions.get(QUESTION_ID).course = "507f1f77bcf86cd799439099";
+    return generatedObjective();
+  };
+
+  const result = await markingService.generateForQuestion(QUESTION_ID, "reviewer-id");
+
+  assert.equal(result.status, "failed");
+  assert.deepEqual(result.version.validationErrors, [
+    "The question or course changed during marking generation."
+  ]);
+  assert.equal(generationCalls, 1);
+});
+
 test("missing and cross-course provenance never trigger AI marking", async () => {
   questions.get(QUESTION_ID).sourcePaper = null;
   const missing = await markingService.generateForQuestion(QUESTION_ID, "reviewer-id");
@@ -276,6 +404,39 @@ test("missing and cross-course provenance never trigger AI marking", async () =>
   const mismatched = await markingService.generateForQuestion(QUESTION_ID, "reviewer-id");
   assert.equal(mismatched.status, "invalid");
   assert.equal(generationCalls, 0);
+});
+
+test("verified marking rejects a paper with mismatched course academic metadata", async () => {
+  papers.set(PAPER_ID, makePaper({ semester: "Second" }));
+  const result = await markingService.generateForQuestion(QUESTION_ID, "reviewer-id");
+  assert.equal(result.status, "invalid");
+  assert.match(result.version.validationErrors[0], /course provenance/i);
+  assert.equal(generationCalls, 0);
+});
+
+test("original practice questions can receive ready marking without a source paper", async () => {
+  const originalId = "507f1f77bcf86cd799439029";
+  questions.set(originalId, makeQuestion({
+    _id: originalId,
+    questionOrigin: "original_practice",
+    year: "2026",
+    sourcePaper: null,
+    sourcePaperMetadata: undefined,
+    sourceExamYear: "",
+    sourceAcademicSession: "",
+    sourcePage: null,
+    sourceExcerpt: ""
+  }));
+  const prepared = markingService.buildQuestionInput(questions.get(originalId), null);
+  assert.ok(prepared.input);
+  assert.equal(prepared.input.source, null);
+
+  const generated = await markingService.generateForQuestion(originalId, "reviewer-id");
+  assert.equal(generated.status, "ready");
+  assert.equal(generated.version.questionOrigin, "original_practice");
+  assert.equal(generated.version.sourcePaper, null);
+  assert.equal(generated.version.sourcePaperMetadata, undefined);
+  assert.equal(generationCalls, 1);
 });
 
 test("fill-in and theory question records are represented without objective answer fields", async () => {
@@ -389,4 +550,60 @@ test("malformed AI JSON is invalid and provider failure is explicitly recorded",
   const failed = await markingService.generateForQuestion(nextId, "reviewer-id");
   assert.equal(failed.status, "failed");
   assert.equal(failed.version.failureCode, "not_configured");
+  assert.deepEqual(failed.version.validationErrors, []);
+  assert.equal(JSON.stringify(failed.version).includes("provider unreachable"), false);
+});
+
+
+test("administrator-authored marking creates a separate version without calling Gemini", async () => {
+  const question = questions.get(QUESTION_ID);
+  question.answer = "4";
+  const failedAiVersion = {
+    _id: "failed-ai-version",
+    question: QUESTION_ID,
+    version: 1,
+    markingSource: "ai_generated",
+    status: "failed"
+  };
+  versions.set(failedAiVersion._id, failedAiVersion);
+  const originalFindOne = QuestionMarkingVersion.findOne;
+  const originalCreate = QuestionMarkingVersion.create;
+  QuestionMarkingVersion.findOne = (filter) => {
+    if (filter.generationKey) {
+      return Promise.resolve([...versions.values()]
+        .find((version) => version.generationKey === filter.generationKey) || null);
+    }
+    return {
+      sort: async () => [...versions.values()]
+        .filter((version) => String(version.question) === String(filter.question))
+        .sort((left, right) => right.version - left.version)[0] || null
+    };
+  };
+  QuestionMarkingVersion.create = async (payload) => {
+    const version = { _id: "admin-version", ...payload };
+    versions.set(version._id, version);
+    return version;
+  };
+
+  try {
+    const result = await markingService.createAdminAuthoredVersion(QUESTION_ID);
+    const repeated = await markingService.createAdminAuthoredVersion(QUESTION_ID);
+    assert.equal(result.status, "ready");
+    assert.equal(result.version.markingSource, "admin_authored");
+    assert.equal(result.version.provider, "administrator");
+    assert.equal(result.version.version, 2);
+    assert.equal(result.version.marking.objective.correctOptionId, "option-b");
+    assert.equal(repeated.version._id, result.version._id);
+    assert.equal(versions.get(failedAiVersion._id).status, "failed");
+    assert.equal(generationCalls, 0);
+
+    const missingAnswerId = "507f1f77bcf86cd799439030";
+    questions.set(missingAnswerId, makeQuestion({ _id: missingAnswerId, answer: "" }));
+    const missing = await markingService.createAdminAuthoredVersion(missingAnswerId);
+    assert.equal(missing.status, "needs_source");
+    assert.equal(generationCalls, 0);
+  } finally {
+    QuestionMarkingVersion.findOne = originalFindOne;
+    QuestionMarkingVersion.create = originalCreate;
+  }
 });

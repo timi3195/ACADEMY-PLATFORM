@@ -7,6 +7,24 @@ const sourcePaperMetadataSchema = new mongoose.Schema({
   semester: { type: String, enum: ["First", "Second"], required: true }
 }, { _id: false });
 
+const blankMarkingSchema = new mongoose.Schema({
+  blankNumber: { type: Number, required: true, min: 1, max: 20 },
+  acceptedAnswers: { type: [String], required: true, default: [] },
+  marks: { type: Number, required: true, min: 0.01, max: 100 }
+}, { _id: false });
+
+const theoryRubricCriterionSchema = new mongoose.Schema({
+  criterionId: { type: String, required: true, maxlength: 40 },
+  description: { type: String, required: true, maxlength: 1000 },
+  marks: { type: Number, required: true, min: 0.01, max: 100 },
+  acceptableAlternatives: { type: [String], default: [] }
+}, { _id: false });
+
+const adminMarkingSchema = new mongoose.Schema({
+  acceptedAnswersByBlank: { type: [blankMarkingSchema], default: [] },
+  theoryRubric: { type: [theoryRubricCriterionSchema], default: [] }
+}, { _id: false });
+
 const QUESTION_TYPES = ["objective", "fill_in_gap", "theory"];
 
 const questionSchema = new mongoose.Schema({
@@ -45,6 +63,12 @@ const questionSchema = new mongoose.Schema({
     default: undefined
   },
 
+  questionOrigin: {
+    type: String,
+    enum: ["verified_past_paper", "original_practice"],
+    default: "verified_past_paper"
+  },
+
   blankCount: {
     type: Number,
     min: 1,
@@ -65,6 +89,11 @@ const questionSchema = new mongoose.Schema({
   answer: {
     type: String,
     default: ""
+  },
+
+  adminMarking: {
+    type: adminMarkingSchema,
+    default: undefined
   },
 
   explanation: {
@@ -222,6 +251,7 @@ questionSchema.index({ extractionKey: 1 }, { unique: true, sparse: true });
 questionSchema.index({ question: "text", topic: "text", explanation: "text" });
 
 questionSchema.path('options').validate(function(value) {
+  if (this.approvalStatus === "draft") return true;
   if (this.questionType && this.questionType !== "objective") return true;
   if ((!value || value.length < 2) && (!this.subQuestions || this.subQuestions.length === 0)) {
     return false;
@@ -238,7 +268,8 @@ questionSchema.path('answer').validate(function(value) {
 }, 'Answer must be provided unless this question has sub-questions.');
 
 questionSchema.path('blankCount').validate(function(value) {
-  return this.questionType !== "fill_in_gap" ||
+  return this.approvalStatus === "draft" ||
+    this.questionType !== "fill_in_gap" ||
     (Number.isInteger(value) && value >= 1 && value <= 20);
 }, "Fill-in-the-gap questions must specify between 1 and 20 blanks.");
 
