@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="72" viewBox="0 0 360 72" fill="none">
+  <g stroke="#173B63" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 28.5c9-5.3 18.4-5.3 27.5 0v31c-9.1-5.3-18.5-5.3-27.5 0v-31Z" stroke-width="3.2"/>
+    <path d="M35.5 28.5c9.1-5.3 18.5-5.3 27.5 0v31c-9-5.3-18.4-5.3-27.5 0v-31Z" stroke-width="3.2"/>
+    <path d="M35.5 29v30" stroke="#285B83" stroke-width="2.4"/>
+    <path d="m22 13 14-7 14 7-14 7-14-7Z" fill="#285B83" stroke="#285B83" stroke-width="2"/>
+    <path d="M28 16.5v5c4.5 3.2 11.5 3.2 16 0v-5M50 13v8" stroke="#285B83" stroke-width="2.2"/>
+    <circle cx="50" cy="23" r="2" fill="#285B83" stroke="none"/>
+  </g>
+  <text x="78" y="46" fill="#173B63" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="29" font-weight="700" letter-spacing="-1.1">Academy</text>
+  <text x="218" y="46" fill="#285B83" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="29" font-weight="500" letter-spacing="-1">Platform</text>
+</svg>

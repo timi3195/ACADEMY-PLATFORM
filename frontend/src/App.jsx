@@ -21,8 +21,22 @@ import LecturerDashboard from './pages/LecturerDashboard'
 import LecturerQuestionExtractions from './pages/LecturerQuestionExtractions'
 import CBTQuiz from './pages/CBTQuiz'
 import ExaminationHistory from './pages/ExaminationHistory'
+import LandingPage from './pages/LandingPage'
 import MainLayout from './layouts/MainLayout'
 import AuthLayout from './layouts/AuthLayout'
+
+export function getDashboardPathForUser(user) {
+  const role = typeof user?.role === 'string' ? user.role.toLowerCase() : ''
+  if (role === 'admin') return '/admin'
+  // Students and lecturers currently share the protected dashboard.
+  return '/dashboard'
+}
+
+function HomeRoute() {
+  const { user, loading } = useAuth()
+  if (loading || !user) return <LandingPage />
+  return <Navigate to={getDashboardPathForUser(user)} replace />
+}
 
 function Protected({ children }) {
   const { user, loading } = useAuth()
@@ -62,6 +76,8 @@ export default function App() {
   return (
     <AuthProvider>
       <Routes>
+        <Route path="/" element={<HomeRoute />} />
+
         {/* Public Routes */}
         <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
         <Route path="/register" element={<PublicOnly><Register /></PublicOnly>} />
@@ -71,7 +87,7 @@ export default function App() {
         <Route path="/reset-password" element={<PublicOnly><ResetPassword /></PublicOnly>} />
 
         {/* Protected Routes */}
-        <Route path="/" element={<Protected><Dashboard /></Protected>} />
+        <Route path="/dashboard" element={<Protected><Dashboard /></Protected>} />
         <Route path="/courses" element={<Protected><Courses /></Protected>} />
         <Route path="/courses/:courseId" element={<Protected><CourseDetail /></Protected>} />
         <Route path="/courses/:courseId/materials" element={<Protected><CourseMaterials /></Protected>} />

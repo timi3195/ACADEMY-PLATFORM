@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../utils/auth'
+import BrandLogo from '../components/BrandLogo'
 
 export default function Login() {
   const [email, setEmail] = useState('')
@@ -48,9 +49,8 @@ export default function Login() {
   return (
     <>
       <div className="auth-visual">
-        <div className="auth-brand" aria-label="AcademicHUB home">
-          <span className="auth-brand__mark">A</span>
-          <span className="auth-brand__text">AcademicHUB</span>
+        <div className="auth-brand auth-brand--on-dark">
+          <BrandLogo className="auth-brand__logo" />
         </div>
 
         <div className="auth-visual__copy">

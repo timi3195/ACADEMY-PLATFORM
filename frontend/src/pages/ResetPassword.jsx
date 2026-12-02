@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../utils/auth';
+import BrandLogo from '../components/BrandLogo';
 
 const getErrorMessage = (error, fallback) => error?.body?.message || error?.message || fallback;
 
@@ -80,9 +81,8 @@ export default function ResetPassword() {
   return (
     <div className="auth-card auth-card--narrow">
       <div className="auth-card__header auth-card__header--stacked">
-        <div className="auth-brand" aria-label="AcademicHUB home">
-          <span className="auth-brand__mark">A</span>
-          <span className="auth-brand__text">AcademicHUB</span>
+        <div className="auth-brand">
+          <BrandLogo className="auth-brand__logo" />
         </div>
         <div>
           <p className="auth-card__eyebrow">Secure your account</p>
