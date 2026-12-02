@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../utils/auth';
+import BrandLogo from './BrandLogo';
 
 export default function Sidebar() {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -84,10 +85,7 @@ export default function Sidebar() {
   return (
     <aside className={`sidebar-panel ${mobileOpen ? 'is-open' : ''}`}>
       <div className="brand-block">
-        <div className="brand-mark">
-          <span className="brand-dot" />
-          <span className="brand-edu">AcademicHub</span>
-        </div>
+        <BrandLogo className="sidebar-brand-logo" />
         <button
           type="button"
           className="sidebar-toggle-button"

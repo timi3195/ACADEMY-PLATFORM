@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { apiGet, apiPost } from '../utils/api';
+import BrandLogo from '../components/BrandLogo';
 import { useAuth } from '../utils/auth';
 import { buildGoogleAuthUrl } from '../utils/googleAuth';
 
@@ -136,9 +137,8 @@ const Register = () => {
   return (
     <div className="auth-card auth-card--wide">
       <div className="auth-card__header auth-card__header--stacked">
-        <div className="auth-brand" aria-label="AcademicHUB home">
-          <span className="auth-brand__mark">A</span>
-          <span className="auth-brand__text">AcademicHUB</span>
+        <div className="auth-brand">
+          <BrandLogo className="auth-brand__logo" />
         </div>
         <div>
           <p className="auth-card__eyebrow">Start learning smarter</p>
