@@ -4,6 +4,7 @@ const cookieParser = require("cookie-parser");
 const path = require("path");
 const { configureCors } = require("./config/cors");
 const configureTrustProxy = require("./config/trustProxy");
+const configureGoogleSiteVerification = require("./config/googleSiteVerification");
 require("dotenv").config({ path: path.resolve(__dirname, '.env') });
 const {
   classifyMongoConnectionError,
@@ -35,6 +36,10 @@ const searchRoutes = require("./routes/search");
 
 configureTrustProxy(app, process.env.TRUST_PROXY_HOPS);
 configureCors(app);
+configureGoogleSiteVerification(
+  app,
+  path.join(__dirname, "google-site-verification")
+);
 app.use(cookieParser());
 app.use(passport.initialize());
 app.use(express.json({ limit: '10mb' }));
