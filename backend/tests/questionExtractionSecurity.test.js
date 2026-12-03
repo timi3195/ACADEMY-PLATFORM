@@ -6,6 +6,7 @@ const request = require("supertest");
 const sharp = require("sharp");
 const { Readable } = require("stream");
 
+require("./mockGoogleOAuthStrategy");
 process.env.JWT_SECRET = process.env.JWT_SECRET || "phase-2-question-extraction-test-secret";
 const { generateAccessToken } = require("../utils/token");
 const User = require("../models/User");

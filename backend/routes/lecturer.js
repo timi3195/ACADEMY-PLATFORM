@@ -18,11 +18,24 @@ const storage = multer.diskStorage({
   }
 });
 
-const upload = multer({ storage });
+const upload = multer({
+  storage,
+  limits: { fileSize: 25 * 1024 * 1024, files: 2 }
+});
 const uploadFields = upload.fields([
   { name: "file", maxCount: 1 },
   { name: "coverImage", maxCount: 1 }
 ]);
+const handleUploadFields = (req, res, next) => {
+  uploadFields(req, res, (error) => {
+    if (!error) return next();
+    const isFileTooLarge = error.code === "LIMIT_FILE_SIZE";
+    return res.status(isFileTooLarge ? 413 : 400).json({
+      success: false,
+      message: isFileTooLarge ? "Uploaded files must be 25 MB or smaller." : "Invalid material upload."
+    });
+  });
+};
 
 // Content management is administrator-only; this module retains its legacy filename.
 router.get("/dashboard", protect, adminOnly, lecturerController.getDashboard);
@@ -36,7 +49,7 @@ router.post(
   "/materials",
   protect,
   adminOnly,
-  uploadFields,
+  handleUploadFields,
   lecturerController.createMaterial
 );
 
@@ -45,7 +58,7 @@ router.put(
   "/materials/:id",
   protect,
   adminOnly,
-  uploadFields,
+  handleUploadFields,
   lecturerController.updateMaterial
 );
 

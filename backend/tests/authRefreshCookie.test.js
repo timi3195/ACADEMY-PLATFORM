@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+require('./mockGoogleOAuthStrategy');
 const { getRefreshTokenCookieOptions } = require('../routes/auth');
 
 test('refresh cookie is sent through the app in development and includes a root path', () => {

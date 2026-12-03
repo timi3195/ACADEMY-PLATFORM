@@ -7,6 +7,70 @@ import { detectFileKind } from '../utils/fileType';
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
+const allowedDocTags = new Set([
+  'a', 'b', 'blockquote', 'br', 'caption', 'div', 'em', 'h1', 'h2', 'h3', 'h4',
+  'h5', 'h6', 'hr', 'i', 'img', 'li', 'ol', 'p', 's', 'span', 'strong', 'sub',
+  'sup', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'u', 'ul'
+]);
+const blockedDocTags = new Set([
+  'audio', 'base', 'button', 'embed', 'form', 'iframe', 'input', 'link', 'math',
+  'meta', 'noscript', 'object', 'script', 'source', 'style', 'svg', 'template',
+  'video'
+]);
+
+const safeDocHref = (href) => {
+  if (!href) return null;
+  if (href.startsWith('#')) return href;
+
+  try {
+    const url = new URL(href, window.location.origin);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+};
+
+const safeDocImage = (src) => (
+  typeof src === 'string'
+  && /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z\d+/]+=*$/i.test(src)
+);
+
+const renderDocNode = (node, key) => {
+  if (node.nodeType === 3) return node.textContent;
+  if (node.nodeType !== 1) return null;
+
+  const tagName = node.tagName.toLowerCase();
+  if (blockedDocTags.has(tagName)) return null;
+
+  const children = Array.from(node.childNodes)
+    .map((child, index) => renderDocNode(child, `${key}-${index}`))
+    .filter((child) => child !== null);
+
+  if (!allowedDocTags.has(tagName)) return children;
+
+  const props = { key };
+  if (tagName === 'a') {
+    const href = safeDocHref(node.getAttribute('href'));
+    if (href) {
+      props.href = href;
+      props.rel = 'noopener noreferrer';
+    }
+  }
+  if (tagName === 'img') {
+    const src = node.getAttribute('src');
+    if (!safeDocImage(src)) return null;
+    props.src = src;
+    props.alt = node.getAttribute('alt') || '';
+  }
+
+  return React.createElement(tagName, props, tagName === 'img' ? undefined : children);
+};
+
+const renderDocHtml = (html) => {
+  const parsed = new DOMParser().parseFromString(html, 'text/html');
+  return Array.from(parsed.body.childNodes).map((node, index) => renderDocNode(node, `doc-${index}`));
+};
+
 export default function PDFViewer({ fileUrl, fileName, downloadUrl, canDownload, maxPages, materialId, pastQuestionPaperId, disablePreviewLimit = false }) {
   const [numPages, setNumPages] = useState(null);
   const [pageNumber, setPageNumber] = useState(1);
@@ -259,8 +323,9 @@ export default function PDFViewer({ fileUrl, fileName, downloadUrl, canDownload,
         {fileKind === 'docx' && docHtml && (
           <div
             style={{ lineHeight: 1.6, color: '#1f2937', fontSize: '15px', maxWidth: '100%' }}
-            dangerouslySetInnerHTML={{ __html: docHtml }}
-          />
+          >
+            {renderDocHtml(docHtml)}
+          </div>
         )}
 
         {fileKind === 'docx' && !docHtml && loading && (

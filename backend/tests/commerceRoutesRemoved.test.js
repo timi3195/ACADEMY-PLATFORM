@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const request = require("supertest");
+require("./mockGoogleOAuthStrategy");
 const app = require("../app");
 
 test("marketplace, purchase, and payment endpoints are not mounted", async () => {
