@@ -39,8 +39,8 @@ const materials = [
   { _id: "material-b", title: "Course B material", course: OTHER_COURSE_ID, department: OTHER_DEPARTMENT_ID }
 ];
 const papers = [
-  { _id: "paper-a", course: COURSE_ID, examinationYear: "2025", mimeType: "application/pdf" },
-  { _id: "paper-a-older", course: COURSE_ID, examinationYear: "2024", mimeType: "image/png" },
+  { _id: "paper-a", course: COURSE_ID, examinationYear: "2025", originalName: "paper.pdf", mimeType: "text/html" },
+  { _id: "paper-a-older", course: COURSE_ID, examinationYear: "2024", originalName: "paper.png", mimeType: "text/html" },
   { _id: "paper-b", course: OTHER_COURSE_ID, examinationYear: "2025", mimeType: "application/pdf" }
 ];
 
@@ -171,6 +171,9 @@ test("past-question listing and streaming use department access without enrollme
     assert.deepEqual(state.paperFilter.course.$in, [COURSE_ID]);
     assert.equal(denied.status, 403);
     assert.equal(allowed.status, 200);
+    assert.equal(allowed.headers["content-type"], "application/pdf");
+    assert.equal(allowed.headers["content-disposition"], 'inline; filename="paper.pdf"');
+    assert.equal(allowed.headers["x-content-type-options"], "nosniff");
     assert.equal(state.streams, 1);
   });
 });

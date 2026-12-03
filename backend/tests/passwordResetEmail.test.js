@@ -5,6 +5,7 @@ const request = require("supertest");
 const nodemailer = require("nodemailer");
 const axios = require("axios");
 const sgMail = require("@sendgrid/mail");
+require("./mockGoogleOAuthStrategy");
 const User = require("../models/User");
 const { logger } = require("../utils/logger");
 const { sendPasswordResetEmail } = require("../utils/email");

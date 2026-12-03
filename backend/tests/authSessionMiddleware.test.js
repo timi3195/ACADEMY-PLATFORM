@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const request = require("supertest");
 
+require("./mockGoogleOAuthStrategy");
 process.env.NODE_ENV = process.env.NODE_ENV || "test";
 const app = require("../app");
 

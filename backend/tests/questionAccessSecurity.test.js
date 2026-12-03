@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const express = require("express");
 const request = require("supertest");
 
+require("./mockGoogleOAuthStrategy");
 process.env.JWT_SECRET = process.env.JWT_SECRET || "phase-2-question-access-test-secret";
 const { generateAccessToken } = require("../utils/token");
 const questionRouter = require("../routes/question");

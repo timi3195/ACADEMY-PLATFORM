@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const express = require("express");
 const request = require("supertest");
 const axios = require("axios");
+require("./mockGoogleOAuthStrategy");
 const User = require("../models/User");
 const Department = require("../models/Department");
 const authRouter = require("../routes/auth");

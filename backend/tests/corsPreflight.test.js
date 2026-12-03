@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const request = require('supertest');
+require('./mockGoogleOAuthStrategy');
 const app = require('../app');
 
 test('OPTIONS preflight from production Vercel origin is accepted', async () => {
@@ -15,6 +16,34 @@ test('OPTIONS preflight from production Vercel origin is accepted', async () => 
   assert.match(res.headers['access-control-allow-methods'], /GET/i);
   assert.match(res.headers['access-control-allow-headers'], /authorization/i);
   assert.match(res.headers['access-control-allow-headers'], /content-type/i);
+});
+
+test('API responses include baseline security headers', async () => {
+  const res = await request(app).get('/');
+
+  assert.equal(res.headers['x-content-type-options'], 'nosniff');
+  assert.equal(res.headers['x-frame-options'], 'DENY');
+  assert.equal(res.headers['referrer-policy'], 'strict-origin-when-cross-origin');
+  assert.equal(res.headers['permissions-policy'], 'camera=(), microphone=(), geolocation=()');
+  assert.equal(res.headers['x-powered-by'], undefined);
+});
+
+test('API responses set HSTS in production', async () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+
+  let res;
+  try {
+    res = await request(app).get('/');
+  } finally {
+    if (originalNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = originalNodeEnv;
+    }
+  }
+
+  assert.equal(res.headers['strict-transport-security'], 'max-age=31536000');
 });
 
 test('untrusted Vercel and Netlify preview origins are not allowed to read credentialed responses', async () => {

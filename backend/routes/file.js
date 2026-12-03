@@ -14,6 +14,10 @@ const adminOnly = require("../config/middleware/adminOnly");
 const materialAccessService = require("../services/materialAccessService");
 const courseMaterialService = require("../services/courseMaterialService");
 const {
+  getPastQuestionMimeTypeByFilename,
+  validatePastQuestionUpload
+} = require("../services/pastQuestionFileValidation");
+const {
   canAccessCourse,
   getAccessibleCourseFilter
 } = require("../services/courseMembershipService");
@@ -21,6 +25,22 @@ const storageService = require("../services/storageService");
 const serializeAcademicMaterial = require("../utils/academicMaterialSerializer");
 const toPlainRecord = (record) =>
   typeof record?.toObject === "function" ? record.toObject() : record;
+const removeTemporaryUpload = async (file) => {
+  if (!file?.path) return;
+  try {
+    await fs.promises.unlink(file.path);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+};
+const inlinePastQuestionMimeTypes = new Set([
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "image/gif",
+  "image/jpeg",
+  "image/png",
+  "text/plain"
+]);
 
 const uploadDir = storageService.getUploadDir();
 const legacyUploadsRouter = express.Router();
@@ -225,14 +245,25 @@ router.post("/past-questions/upload", protect, adminOnly, upload.single("file"),
   try {
     const { title, course, level, semester, examinationYear } = req.body;
     if (!title || !course || !level || !semester || !examinationYear || !req.file) {
+      await removeTemporaryUpload(req.file);
       return res.status(400).json({ success: false, message: "Title, course, level, semester, examination year, and file are required." });
     }
 
+    const verifiedMimeType = await validatePastQuestionUpload(req.file);
+    if (!verifiedMimeType) {
+      await removeTemporaryUpload(req.file);
+      return res.status(400).json({ success: false, message: "The uploaded file does not match a supported past-question document format." });
+    }
+
     const courseDoc = await require("../models/course").findById(course).lean();
-    if (!courseDoc) return res.status(404).json({ success: false, message: "Course not found." });
+    if (!courseDoc) {
+      await removeTemporaryUpload(req.file);
+      return res.status(404).json({ success: false, message: "Course not found." });
+    }
 
     const paperId = new mongoose.Types.ObjectId();
-    const storageData = await storageService.uploadUploadedFile({ file: req.file, materialId: paperId, kind: 'past-questions' });
+    const fileForStorage = { ...req.file, mimetype: verifiedMimeType };
+    const storageData = await storageService.uploadUploadedFile({ file: fileForStorage, materialId: paperId, kind: 'past-questions' });
     const paper = await PastQuestionPaper.create({
       _id: paperId,
       title: title.trim(),
@@ -244,7 +275,7 @@ router.post("/past-questions/upload", protect, adminOnly, upload.single("file"),
       fileUrl: `/api/files/past-questions/${Date.now()}`,
       ...storageData,
       originalName: req.file.originalname,
-      mimeType: req.file.mimetype,
+      mimeType: verifiedMimeType,
       uploadedBy: req.user.id
     });
 
@@ -297,9 +328,23 @@ router.get("/past-questions/:id", protect, async (req, res) => {
     }
 
     const stream = await storageService.getObjectReadStream(paper);
+    const mimeType = getPastQuestionMimeTypeByFilename(paper.originalName || paper.storageFilename || paper.storageKey);
+    const safeFilename = String(paper.originalName || "past-question-paper")
+      .replace(/[\/\\\r\n"]/g, "_")
+      .replace(/[^\x20-\x7e]/g, "_")
+      .slice(0, 255);
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.type(paper.mimeType);
+    res.setHeader("Content-Type", mimeType || "application/octet-stream");
+    res.setHeader(
+      "Content-Disposition",
+      `${inlinePastQuestionMimeTypes.has(mimeType) ? "inline" : "attachment"}; filename="${safeFilename || "past-question-paper"}"`
+    );
+    stream.on("error", (error) => {
+      console.error("Past question paper stream failed:", error.message);
+      if (res.headersSent) return res.destroy(error);
+      return res.status(500).json({ success: false, message: "Storage unavailable." });
+    });
     stream.pipe(res);
   } catch (error) {
     res.status(error.statusCode || 500).json({ success: false, message: error.statusCode === 404 ? "Past question file is unavailable." : "Storage unavailable." });

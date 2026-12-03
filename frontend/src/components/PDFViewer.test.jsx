@@ -5,6 +5,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { pdfjs } from 'react-pdf';
+import Mammoth from 'mammoth';
 import fileService from '../services/fileService';
 import PDFViewer from './PDFViewer';
 
@@ -29,8 +30,26 @@ vi.mock('../services/fileService', () => ({
   }
 }));
 
+vi.mock('mammoth', () => ({
+  default: {
+    convertToHtml: vi.fn()
+  }
+}));
+
 const originalCreateObjectURL = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
 const originalRevokeObjectURL = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+
+const renderDocxPreview = (html) => {
+  fileService.viewFile.mockResolvedValue({
+    data: new Blob(['docx-data']),
+    headers: {
+      'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'content-disposition': 'attachment; filename="material.docx"'
+    }
+  });
+  Mammoth.convertToHtml.mockResolvedValue({ value: html });
+  return render(<PDFViewer materialId="material-1" canDownload={false} />);
+};
 
 describe('PDFViewer', () => {
   afterEach(() => {
@@ -108,5 +127,51 @@ describe('PDFViewer', () => {
 
     expect(await screen.findByText('Past question file is unavailable.')).toBeTruthy();
     expect(screen.queryByTestId('pdf-document')).toBeNull();
+  });
+
+  it('renders DOCX previews without unsafe markup or URL schemes', async () => {
+    renderDocxPreview('<p>Safe text</p><script>unsafe()</script><a href="javascript:unsafe()" onclick="unsafe()">Unsafe link</a><a href="https://example.com/path">Safe link</a><img src="javascript:unsafe()" onerror="unsafe()"><img src="data:image/png;base64,aGVsbG8=" alt="Embedded image">');
+
+    expect(await screen.findByText('Safe text')).toBeTruthy();
+    expect(screen.queryByText('unsafe()')).toBeNull();
+    expect(screen.getByText('Unsafe link').closest('a').hasAttribute('href')).toBe(false);
+    expect(screen.getByText('Unsafe link').closest('a').hasAttribute('onclick')).toBe(false);
+    expect(screen.getByRole('link', { name: 'Safe link' }).getAttribute('href')).toBe('https://example.com/path');
+    expect(screen.getByRole('img', { name: 'Embedded image' }).getAttribute('src')).toBe('data:image/png;base64,aGVsbG8=');
+    expect(document.querySelector('img[src^="javascript:"]')).toBeNull();
+    expect(document.querySelector('script')).toBeNull();
+  });
+
+  it('sanitizes malformed HTML after the browser parser normalizes it', async () => {
+    renderDocxPreview('<p>Before<a href="java&#x73;cript:unsafe()" onclick="unsafe()">Unsafe link<p>After');
+
+    expect(await screen.findByText('Before')).toBeTruthy();
+    expect(screen.getByText('After')).toBeTruthy();
+    const unsafeLink = screen.getByText('Unsafe link').closest('a');
+    expect(unsafeLink.hasAttribute('href')).toBe(false);
+    expect(unsafeLink.hasAttribute('onclick')).toBe(false);
+    expect(screen.queryByText('unsafe()')).toBeNull();
+  });
+
+  it('normalizes protocol-relative links to validated HTTP URLs', async () => {
+    renderDocxPreview('<a href="//example.com/document">Protocol-relative link</a>');
+
+    const link = await screen.findByRole('link', { name: 'Protocol-relative link' });
+    const expectedUrl = new URL('//example.com/document', window.location.origin);
+    expect(link.href).toBe(expectedUrl.href);
+    expect(['http:', 'https:']).toContain(expectedUrl.protocol);
+  });
+
+  it('drops blocked active elements and their contents', async () => {
+    renderDocxPreview('<p style="background:url(javascript:unsafe())">Visible</p><script>script payload</script><iframe>iframe payload</iframe><svg><foreignObject>svg payload</foreignObject></svg><object>object payload</object><embed><style>style payload</style>');
+
+    expect(await screen.findByText('Visible')).toBeTruthy();
+    expect(screen.getByText('Visible').hasAttribute('style')).toBe(false);
+    expect(document.querySelector('script, iframe, svg, object, embed, style')).toBeNull();
+    expect(screen.queryByText('script payload')).toBeNull();
+    expect(screen.queryByText('iframe payload')).toBeNull();
+    expect(screen.queryByText('svg payload')).toBeNull();
+    expect(screen.queryByText('object payload')).toBeNull();
+    expect(screen.queryByText('style payload')).toBeNull();
   });
 });
